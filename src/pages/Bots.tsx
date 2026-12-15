@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, when } from '../lib/api'
+import { Mark } from '../components/Mark'
 
 type Bot = { slug: string; name: string; epithet: string; glyph: string; hue: number; role: string; health: string; lastActivityAt: string | null; lastReport: { weekOf: string; title: string; summary: string } | null }
 
@@ -13,7 +14,7 @@ export function Bots() {
       <div className="grid cards">
         {bots.map((bot) => (
           <article className="card" key={bot.slug}>
-            <div className="glyph" style={{ ['--hue' as string]: bot.hue }}>{bot.glyph}</div>
+            <Mark glyph={bot.glyph} hue={bot.hue} />
             <h3>{bot.name}</h3>
             <p className="muted">{bot.epithet} · {bot.role}</p>
             <p className={bot.health === 'steady' ? 'pill good' : 'pill hold'}>{bot.health}</p>

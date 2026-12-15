@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { api } from '../lib/api'
-import { Orb } from '../components/Orb'
+import { Sigil } from '../components/Sigil'
 
 export function Login({ locked, hasPin, onIn }: { locked: boolean; hasPin: boolean; onIn: () => void }) {
   const [brand, setBrand] = useState({ productName: 'Talos', tagline: '', devLogin: false })
@@ -35,26 +35,30 @@ export function Login({ locked, hasPin, onIn }: { locked: boolean; hasPin: boole
   }
   return (
     <main className="login">
-      <section className="card">
-        <Orb label="Oracle" />
-        <p className="kicker">{brand.tagline || 'A command center'}</p>
-        <h2>{brand.productName}</h2>
-        {locked && hasPin ? (
-          <form onSubmit={unlock} className="grid">
-            <label>Device PIN<input className="field" inputMode="numeric" autoComplete="one-time-code" value={pin} onChange={(event) => setPin(event.target.value)} /></label>
-            <button className="solid" type="submit">Unlock</button>
-          </form>
-        ) : (
-          <form onSubmit={send} className="grid">
-            <label>Email<input className="field" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
-            <button className="solid" type="submit">Email a sign-in link</button>
-          </form>
-        )}
-        {brand.devLogin ? <button className="quiet" onClick={() => api('/api/auth/dev', { method: 'POST', body: JSON.stringify({ email: 'cody@example.com' }) }).then(onIn)}>Open the demo</button> : null}
-        {note ? <p>{note}</p> : null}
-        {link ? <p><a href={link}>Development sign-in link</a></p> : null}
-        <div className="meander" />
-      </section>
+      <div className="login-stage">
+        <section className="login-hero">
+          <Sigil size={220} constellation title={brand.productName} />
+          <p className="kicker">{brand.tagline || 'A command center'}</p>
+          <h2 className="gold-text">{brand.productName}</h2>
+        </section>
+        <section className="card login-panel">
+          {locked && hasPin ? (
+            <form onSubmit={unlock} className="grid">
+              <label>Device PIN<input className="field" inputMode="numeric" autoComplete="one-time-code" value={pin} onChange={(event) => setPin(event.target.value)} /></label>
+              <button className="solid" type="submit">Unlock</button>
+            </form>
+          ) : (
+            <form onSubmit={send} className="grid">
+              <label>Email<input className="field" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
+              <button className="solid" type="submit">Email a sign-in link</button>
+            </form>
+          )}
+          {brand.devLogin ? <button className="quiet" onClick={() => api('/api/auth/dev', { method: 'POST', body: JSON.stringify({ email: 'cody@example.com' }) }).then(onIn)}>Open the demo</button> : null}
+          {note ? <p>{note}</p> : null}
+          {link ? <p><a href={link}>Development sign-in link</a></p> : null}
+          <div className="meander" />
+        </section>
+      </div>
     </main>
   )
 }

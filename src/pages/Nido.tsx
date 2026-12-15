@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { Mark } from '../components/Mark'
 
 type Payload = { name: string; glyph: string; phase: string; categories: { category: string; items: { id: string; text: string; status: string }[] }[]; log: { id: string; date: string; contact: string | null; notes: string }[] } | null
 
@@ -10,8 +11,13 @@ export function Nido() {
   if (!data) return <section className="page"><p className="kicker">Venture</p></section>
   return (
     <section className="page">
-      <p className="kicker">{data.glyph} {data.phase.replaceAll('_', ' ')}</p>
-      <h2 className="display">{data.name}</h2>
+      <div className="queue-top">
+        <Mark glyph={data.glyph} />
+        <div>
+          <p className="kicker">{data.phase.replaceAll('_', ' ')}</p>
+          <h2 className="display">{data.name}</h2>
+        </div>
+      </div>
       <div className="grid cards">
         {data.categories.map((group) => (
           <article className="card" key={group.category}>

@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { formatNum, humanLabel } from '../lib/present'
+import { Mark } from '../components/Mark'
+import { Area } from '../components/Area'
 
 type Report = {
   slug: string; name: string; glyph: string; hue: number; missing: boolean; title: string; summary: string
@@ -22,14 +25,14 @@ export function Weekly() {
       <div className="grid cards">
         {data.reports.map((report) => (
           <article className="card" key={report.slug}>
-            <div className="glyph" style={{ ['--hue' as string]: report.hue }}>{report.glyph}</div>
+            <Mark glyph={report.glyph} hue={report.hue} />
             <h3>{report.name}</h3>
             {report.missing ? <p className="error">No report for this week.</p> : <>
               <p>{report.summary}</p>
               {Object.entries(report.metrics).map(([label, value]) => (
-                <p key={label}><span className="metric">{value}</span> {label}{report.prev[label] != null ? <span className="muted"> · was {report.prev[label]}</span> : null}</p>
+                <p key={label}><span className="metric">{formatNum(value)}</span> {humanLabel(label)}{report.prev[label] != null ? <span className="muted"> · was {formatNum(report.prev[label])}</span> : null}</p>
               ))}
-              {report.series[0] ? <Spark points={report.series[0].points} /> : null}
+              {report.series[0] ? <Area points={report.series[0].points} /> : null}
               {report.items.map((item) => <p key={item.id}>{item.text} {item.decision ? <span className="muted">· {item.decision}</span> : <span className="pill hold">in the queue</span>}</p>)}
             </>}
           </article>
@@ -39,10 +42,3 @@ export function Weekly() {
   )
 }
 
-function Spark({ points }: { points: { value: number }[] }) {
-  if (points.length < 2) return null
-  const max = Math.max(...points.map((point) => point.value), 1)
-  const width = (points.length - 1) * 48
-  const d = points.map((point, index) => `${index ? 'L' : 'M'} ${index * 48} ${34 - (point.value / max) * 28}`).join(' ')
-  return <svg className="spark" viewBox={`0 0 ${width} 40`} aria-hidden="true"><path d={d} /></svg>
-}

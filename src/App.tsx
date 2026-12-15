@@ -18,6 +18,7 @@ import { Bots } from './pages/Bots'
 import { Chat } from './pages/Chat'
 import { Settings } from './pages/Settings'
 import { Login } from './pages/Login'
+import { Sky } from './components/Sky'
 
 type Session = {
   authenticated: boolean
@@ -35,9 +36,13 @@ export function App() {
   useEffect(() => {
     if (session?.productName) document.title = session.productName
   }, [session])
-  if (!session) return <div className="login"><p className="kicker">Opening</p></div>
-  if (!session.authenticated || session.locked) return <Login locked={Boolean(session.locked)} hasPin={Boolean(session.hasPin)} onIn={refresh} />
+  if (!session) return <div className="opening login"><Sky /><p className="kicker">Opening</p></div>
+  if (!session.authenticated || session.locked) {
+    return <><Sky /><Login locked={Boolean(session.locked)} hasPin={Boolean(session.hasPin)} onIn={refresh} /></>
+  }
   return (
+    <>
+    <Sky />
     <Shell productName={session.productName ?? 'Talos'} tagline={session.tagline ?? ''} onLock={() => api('/api/auth/lock', { method: 'POST' }).then(refresh)}>
       <Routes>
         <Route path="/" element={<Today name={session.user?.displayName ?? ''} />} />
@@ -59,6 +64,7 @@ export function App() {
         <Route path="*" element={<Missing />} />
       </Routes>
     </Shell>
+    </>
   )
 }
 
