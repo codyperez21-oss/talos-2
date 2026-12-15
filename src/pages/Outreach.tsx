@@ -18,7 +18,7 @@ export function Outreach() {
   if (!data) return <section className="page"><p className="kicker">Outreach</p></section>
   return (
     <section className="page">
-      <p className="kicker">{data.business?.deityName} · {data.business?.name}</p>
+      <p className="kicker">{[data.business?.deityName, data.business?.name].filter(Boolean).join(' · ')}</p>
       <h2 className="display">Clinics in motion</h2>
       {data.batches.filter((batch) => batch.status === 'pending' || batch.status === 'partial' || batch.status === 'needs_reapproval').map((batch) => (
         <article className="card" key={batch.id}>

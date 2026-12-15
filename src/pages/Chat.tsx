@@ -1,6 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { api } from '../lib/api'
-import { Orb } from '../components/Orb'
 import { Mark } from '../components/Mark'
 
 type Bot = { slug: string; name: string; glyph: string; hue: number }
@@ -26,16 +25,15 @@ export function Chat() {
   return (
     <section className="page chat-page">
       <div>
-        <p className="kicker">Messenger</p>
+        <p className="kicker">Comms</p>
         <h2 className="display">{hermes?.name ?? 'Chat'}</h2>
       </div>
       <div className="chat-stage">
         <aside className="card">
-          <Orb hue={hermes?.hue ?? 42} label={hermes?.name ?? 'Hermes'} />
-          <p className="muted">Start with @name to reach another voice in the house. A reply lands in this thread.</p>
+          <p className="muted">Start with @ and a system slug. A reply lands in this thread.</p>
           <div className="list">
             {bots.map((bot) => (
-              <p className="queue-top" key={bot.slug}><Mark glyph={bot.glyph} hue={bot.hue} /> {bot.name}</p>
+              <p className="queue-top" key={bot.slug}><Mark glyph={bot.glyph} hue={bot.hue} /> <span>{bot.name}<br /><span className="muted">@{bot.slug}</span></span></p>
             ))}
           </div>
         </aside>
@@ -44,7 +42,7 @@ export function Chat() {
             {messages.length === 0 ? (
               <div className="chat-empty">
                 <p className="kicker">The line is open</p>
-                <p className="lede">Hermes is listening.</p>
+                <p className="lede">{hermes?.name ?? 'The coordinator'} is listening.</p>
               </div>
             ) : messages.map((message) => (
               <div key={message.id}>
@@ -54,7 +52,7 @@ export function Chat() {
             ))}
           </div>
           <form onSubmit={send} className="row composer">
-            <input className="field" value={text} onChange={(event) => setText(event.target.value)} placeholder="Message Hermes, or @apollo …" aria-label="Message" />
+            <input className="field" value={text} onChange={(event) => setText(event.target.value)} placeholder="Message, or @slug …" aria-label="Message" />
             <button className="solid" type="submit">Send</button>
           </form>
         </div>

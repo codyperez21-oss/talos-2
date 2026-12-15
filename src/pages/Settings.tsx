@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import { resetDemo } from '../lib/demo'
+import { playTone, setSoundEnabled, soundEnabled } from '../lib/sound'
 
 type SettingsData = {
   tenant: { productName: string; tagline: string; timezone: string; quietStart: number; quietEnd: number; undoMs: number }
@@ -19,6 +20,7 @@ export function Settings() {
   const [importText, setImportText] = useState('{\n  "clients": []\n}')
   const [importResult, setImportResult] = useState('')
   const [pin, setPin] = useState('')
+  const [sound, setSound] = useState(() => soundEnabled())
   const load = () => api<SettingsData>('/api/ui/settings').then(setData)
   useEffect(() => { load() }, [])
   if (!data) return <section className="page"><p className="kicker">Settings</p></section>
@@ -46,8 +48,13 @@ export function Settings() {
   }
   return (
     <section className="page">
-      <p className="kicker">House rules</p>
+      <p className="kicker">System</p>
       <h2 className="display">Settings</h2>
+      <label className="sound-toggle">
+        <input type="checkbox" checked={sound} onChange={(event) => { setSoundEnabled(event.target.checked); setSound(event.target.checked); if (event.target.checked) playTone('tick') }} />
+        Interface sound
+      </label>
+      <p className="muted">Off by default. A short tone on confirm.</p>
       <form onSubmit={save} className="grid">
         <label>Name<input className="field" name="productName" defaultValue={data.tenant.productName} /></label>
         <label>Tagline<input className="field" name="tagline" defaultValue={data.tenant.tagline} /></label>
@@ -65,8 +72,8 @@ export function Settings() {
         <label>SMS username<input className="field" name="sms_username" placeholder={data.secrets.sms_password ? 'Password is set' : 'Not set'} autoComplete="off" disabled={demo} /></label>
         <label>SMS password<input className="field" name="sms_password" type="password" placeholder={data.secrets.sms_password ? 'Saved' : 'Not set'} autoComplete="new-password" disabled={demo} /></label>
         <label>Webhook signing key<input className="field" name="sms_signing_key" type="password" placeholder={data.secrets.sms_signing_key ? 'Saved' : 'Not set'} autoComplete="new-password" disabled={demo} /></label>
-        <label>Hermes wake URL<input className="field" name="hermes_webhook_url" placeholder={data.secrets.hermes_webhook_url ? 'Saved' : 'Not set'} autoComplete="off" disabled={demo} /></label>
-        <label>Hermes wake secret<input className="field" name="hermes_webhook_secret" type="password" placeholder={data.secrets.hermes_webhook_secret ? 'Saved' : 'Not set'} autoComplete="new-password" disabled={demo} /></label>
+        <label>Coordinator wake URL<input className="field" name="hermes_webhook_url" placeholder={data.secrets.hermes_webhook_url ? 'Saved' : 'Not set'} autoComplete="off" disabled={demo} /></label>
+        <label>Coordinator wake secret<input className="field" name="hermes_webhook_secret" type="password" placeholder={data.secrets.hermes_webhook_secret ? 'Saved' : 'Not set'} autoComplete="new-password" disabled={demo} /></label>
         <button className="solid" type="submit">Save</button>
       </form>
       <div className="meander" />

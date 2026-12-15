@@ -1,8 +1,8 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { api } from '../lib/api'
-import { Sigil } from '../components/Sigil'
+import { playTone } from '../lib/sound'
 
-export function Login({ locked, hasPin, onIn }: { locked: boolean; hasPin: boolean; onIn: () => void }) {
+export function Login({ locked, hasPin, onIn, pending = false }: { locked: boolean; hasPin: boolean; onIn: () => void; pending?: boolean }) {
   const [brand, setBrand] = useState({ productName: 'Talos', tagline: '', devLogin: false, demo: false })
   const [email, setEmail] = useState('')
   const [pin, setPin] = useState('')
@@ -19,6 +19,9 @@ export function Login({ locked, hasPin, onIn }: { locked: boolean; hasPin: boole
         onIn()
       }).catch(() => setNote('That link has expired.'))
     }
+    const onBoot = () => setNote('The demo database did not start. Reload to try again.')
+    window.addEventListener('talos-boot-error', onBoot)
+    return () => window.removeEventListener('talos-boot-error', onBoot)
   }, [onIn])
   async function send(event: FormEvent) {
     event.preventDefault()
@@ -35,14 +38,15 @@ export function Login({ locked, hasPin, onIn }: { locked: boolean; hasPin: boole
       setNote('That PIN was not accepted.')
     }
   }
+  const showDev = brand.devLogin || (pending && import.meta.env.VITE_DEMO === '1')
   return (
     <main className="login">
       <div className="login-stage">
         <section className="login-hero">
-          <Sigil size={220} constellation title={brand.productName} />
-          <p className="kicker">{brand.tagline || 'A command center'}</p>
-          {brand.demo ? <p className="chip demo">Demo</p> : null}
-          <h2 className="gold-text">{brand.productName}</h2>
+          <div className="login-reactor" aria-hidden="true"><span /><span /><span /></div>
+          <p className="kicker">{pending && !brand.tagline ? 'Syncing' : (brand.tagline || 'Private command center')}</p>
+          {brand.demo || pending ? <p className="chip demo">Demo</p> : null}
+          <h2 className="wordmark">{brand.productName}</h2>
         </section>
         <section className="card login-panel">
           {locked && hasPin ? (
@@ -56,7 +60,7 @@ export function Login({ locked, hasPin, onIn }: { locked: boolean; hasPin: boole
               <button className="solid" type="submit">Email a sign-in link</button>
             </form>
           )}
-          {brand.devLogin ? <button className="quiet" onClick={() => api('/api/auth/dev', { method: 'POST', body: JSON.stringify({ email: 'cody@example.com' }) }).then(onIn)}>Open the demo</button> : null}
+          {showDev ? <button className="quiet" type="button" onClick={() => api('/api/auth/dev', { method: 'POST', body: JSON.stringify({ email: 'cody@example.com' }) }).then(() => { playTone('open'); onIn() }).catch(() => setNote('The demo database did not start. Reload to try again.'))}>Open the demo</button> : null}
           {note ? <p>{note}</p> : null}
           {link ? <p><a href={link}>Development sign-in link</a></p> : null}
           <div className="meander" />

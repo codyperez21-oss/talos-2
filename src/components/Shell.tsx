@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import { resetDemo } from '../lib/demo'
-import { Sigil } from './Sigil'
+import { playTone } from '../lib/sound'
 
 const LINKS = [
   ['/', 'Today'],
@@ -51,7 +51,7 @@ export function Shell({ productName, tagline, onLock, children, demo }: { produc
       <a className="skip" href="#content">Skip to content</a>
       <aside className="side">
         <div className="brand">
-          <Sigil size={54} />
+          <span className="mark-lock" aria-hidden="true" />
           <div>
             <h1>{productName}</h1>
             <p>{tagline}</p>
@@ -59,7 +59,7 @@ export function Shell({ productName, tagline, onLock, children, demo }: { produc
         </div>
         <nav aria-label="Primary">
           {LINKS.map(([to, label]) => (
-            <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => isActive ? 'active' : ''}>
+            <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => isActive ? 'active' : ''} onClick={() => playTone('tick')}>
               <span>{label}</span>
               {label === 'Approvals' && badge > 0 ? <span className="badge">{badge}</span> : null}
             </NavLink>
@@ -74,7 +74,7 @@ export function Shell({ productName, tagline, onLock, children, demo }: { produc
         {demo ? (
           <div className="demo-ribbon">
             <span className="chip demo">Demo</span>
-            <p>This browser is the whole house. Nothing here calls a phone, a mailbox, or a bank.</p>
+            <p>This demo stays in the browser. Nothing here sends a text, an email, or a payment.</p>
             <button className="quiet" type="button" onClick={() => resetDemo()}>Reset demo</button>
           </div>
         ) : null}

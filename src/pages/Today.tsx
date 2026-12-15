@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api } from '../lib/api'
-import { Orb } from '../components/Orb'
+import { api, money } from '../lib/api'
 import { Mark } from '../components/Mark'
-import { Orbit, type OrbitNode } from '../components/Orbit'
+import { QuoteLine } from '../components/QuoteLine'
+import { HoloCore, type CoreRing } from '../components/HoloCore'
+import type { Shares } from '../components/Shares'
 
 type TodayData = {
   greeting: string
   displayName: string
   dateLabel: string
-  quote: { text: string; attribution: string | null } | null
+  quote: { text: string; tone?: string | null; attribution: string | null } | null
   brief: { id: string; body: string } | null
   badge: number
   preview: { id: string; family: string; title: string; subtitle: string; glyph: string; hue: number; businessName: string }[]
@@ -17,37 +18,75 @@ type TodayData = {
   pulse: { name: string; glyph: string; hue: number; primary: string; primaryLabel: string; secondary: string }[]
   gateway: { mode: string; server: string; device: string; detail: string }
 }
-type Need = { businessName: string; glyph: string; hue: number }
 
 export function Today({ name }: { name: string }) {
   const [data, setData] = useState<TodayData | null>(null)
-  const [needs, setNeeds] = useState<Need[]>([])
+  const [revenue, setRevenue] = useState<number | null>(null)
+  const [focus, setFocus] = useState('queue')
+  const [clock, setClock] = useState(() => stamp(new Date()))
   useEffect(() => {
-    api<TodayData>('/api/ui/today').then(setData)
-    api<{ cards: Need[] }>('/api/ui/approvals').then((queue) => setNeeds(queue.cards)).catch(() => undefined)
+    const load = () => {
+      api<TodayData>('/api/ui/today').then(setData).catch(() => undefined)
+      api<{ shares: Shares | null }>('/api/ui/clinics').then((board) => setRevenue(board.shares?.totals.commissionCents ?? null)).catch(() => undefined)
+    }
+    load()
+    const onVis = () => { if (document.visibilityState === 'visible') load() }
+    document.addEventListener('visibilitychange', onVis)
+    const timer = window.setInterval(() => setClock(stamp(new Date())), 1000)
+    return () => {
+      document.removeEventListener('visibilitychange', onVis)
+      window.clearInterval(timer)
+    }
   }, [])
-  if (!data) return <section className="page"><p className="kicker">Today</p></section>
+  if (!data) {
+    return (
+      <section className="page">
+        <p className="kicker">Today</p>
+        <h2 className="display">Syncing the day</h2>
+        <div className="skeleton-grid" aria-hidden="true"><span /><span /><span /></div>
+      </section>
+    )
+  }
   const tone = data.gateway.device === 'online' || data.gateway.device === 'demo' ? 'good' : data.gateway.server === 'fail' ? 'bad' : 'hold'
   const first = (name || data.displayName).split(' ')[0]
-  const nodes = orbitNodes(data.pulse, needs)
+  const rings: CoreRing[] = [
+    { id: 'queue', label: 'QUEUE', value: String(data.badge), count: data.badge, detail: data.badge === 1 ? 'item waiting' : 'items waiting' },
+    { id: 'schedule', label: 'SCHEDULE', value: String(data.timeline.length), count: data.timeline.length, detail: data.timeline[0] ? `next ${data.timeline[0].time}` : 'clear today' },
+    { id: 'revenue', label: 'REVENUE', value: revenue == null ? '—' : money(revenue), detail: 'commission this month' },
+  ]
   return (
-    <section className="page">
-      <div className="today-hero">
-        <div>
-          <p className="kicker">{data.dateLabel}</p>
-          <h2 className="display">{data.greeting}, {first}.</h2>
-          <p className="oracle">{data.brief?.body ?? data.quote?.text}</p>
-          {data.quote && data.brief ? <p className="quote">“{data.quote.text}”{data.quote.attribution ? ` — ${data.quote.attribution}` : ''}</p> : null}
-          <p className={`pill ${tone}`}>{data.gateway.detail}</p>
-          {data.brief ? <button className="quiet" onClick={() => api(`/api/ui/briefs/${data.brief!.id}/dismiss`, { method: 'POST' }).then(() => setData({ ...data, brief: null }))}>Set aside</button> : null}
+    <section className="page today">
+      <QuoteLine quote={data.quote} />
+      <header className="today-head">
+        <p className="kicker">{data.dateLabel} · {clock}</p>
+        <h2 className="display">{data.greeting}, {first}.</h2>
+        {data.brief ? <p className="lede">{data.brief.body}</p> : null}
+        <p className={`pill ${tone}`}>{data.gateway.detail}</p>
+        {data.brief ? <button className="quiet" onClick={() => api(`/api/ui/briefs/${data.brief!.id}/dismiss`, { method: 'POST' }).then(() => setData({ ...data, brief: null }))}>Set aside</button> : null}
+      </header>
+      <div className={`holo-stage focus-${focus}`}>
+        <HoloCore rings={rings} active={focus} onPick={setFocus} />
+        <div className="holo-panels">
+          <button type="button" className={`card pane${focus === 'queue' ? ' front' : ''}`} onClick={() => setFocus('queue')}>
+            <p className="kicker">Queue</p>
+            <strong className="metric">{data.badge}</strong>
+            <p>{data.preview.length ? data.preview.map((item) => item.title).slice(0, 2).join(' · ') : 'Nothing is waiting.'}</p>
+          </button>
+          <button type="button" className={`card pane${focus === 'schedule' ? ' front' : ''}`} onClick={() => setFocus('schedule')}>
+            <p className="kicker">Schedule</p>
+            <strong className="metric">{data.timeline.length}</strong>
+            <p>{data.timeline[0] ? `${data.timeline[0].time} ${data.timeline[0].name}` : 'No session on the calendar today.'}</p>
+          </button>
+          <button type="button" className={`card pane${focus === 'revenue' ? ' front' : ''}`} onClick={() => setFocus('revenue')}>
+            <p className="kicker">Revenue</p>
+            <strong className="metric">{revenue == null ? '—' : money(revenue)}</strong>
+            <p>Commission booked this month, across every clinic.</p>
+          </button>
         </div>
-        <Orb hue={36} label="Living oracle" />
       </div>
-      <div className="meander" />
       <div className="today-board">
-        <section className="card orbit-panel">
-          <p className="kicker">What needs you</p>
-          <Orbit nodes={nodes} center={String(data.badge)} caption="in the queue" />
+        <section className="card">
+          <p className="kicker">Systems</p>
           <div className="pulse-row">
             {data.pulse.map((item) => (
               <article className="card pulse-chip" key={item.name}>
@@ -74,7 +113,7 @@ export function Today({ name }: { name: string }) {
           )}
           <h3>First in line</h3>
           <div className="list">
-            {data.preview.map((item) => (
+            {data.preview.length === 0 ? <p className="muted">The queue is clear.</p> : data.preview.map((item) => (
               <Link className="card person" key={item.id} to="/approvals">
                 <span className="queue-top"><Mark glyph={item.glyph} hue={item.hue} /><span><strong>{item.title}</strong><p>{item.businessName}</p></span></span>
                 <span className="chip">{item.subtitle}</span>
@@ -87,15 +126,6 @@ export function Today({ name }: { name: string }) {
   )
 }
 
-function orbitNodes(pulse: TodayData['pulse'], needs: Need[]): OrbitNode[] {
-  if (needs.length === 0) {
-    return pulse.map((item) => ({ name: item.name, glyph: item.glyph, hue: item.hue, value: item.primary, label: item.primaryLabel }))
-  }
-  const map = new Map<string, OrbitNode>()
-  for (const card of needs) {
-    const current = map.get(card.businessName)
-    if (current) current.value = String(Number(current.value) + 1)
-    else map.set(card.businessName, { name: card.businessName, glyph: card.glyph, hue: card.hue, value: '1', label: 'waiting' })
-  }
-  return [...map.values()]
+function stamp(now: Date) {
+  return now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 }

@@ -9,8 +9,8 @@ export function Bots() {
   useEffect(() => { api<{ bots: Bot[] }>('/api/ui/bots').then((data) => setBots(data.bots)) }, [])
   return (
     <section className="page">
-      <p className="kicker">The house</p>
-      <h2 className="display">Who is awake</h2>
+      <p className="kicker">Systems</p>
+      <h2 className="display">Who is online</h2>
       <div className="grid cards">
         {bots.map((bot) => (
           <article className="card" key={bot.slug}>

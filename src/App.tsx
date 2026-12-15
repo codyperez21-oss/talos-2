@@ -18,7 +18,7 @@ import { Bots } from './pages/Bots'
 import { Chat } from './pages/Chat'
 import { Settings } from './pages/Settings'
 import { Login } from './pages/Login'
-import { Sky } from './components/Sky'
+import { Atmosphere } from './components/Atmosphere'
 
 type Session = {
   authenticated: boolean
@@ -37,13 +37,17 @@ export function App() {
   useEffect(() => {
     if (session?.productName) document.title = session.productName
   }, [session])
-  if (!session) return <div className="opening login"><Sky /><p className="kicker">Opening</p></div>
+  if (!session) {
+    return import.meta.env.VITE_DEMO === '1'
+      ? <><Atmosphere /><Login locked={false} hasPin={false} onIn={refresh} pending /></>
+      : <><Atmosphere /><div className="opening login"><p className="kicker">Syncing</p><h2 className="display">Talos</h2></div></>
+  }
   if (!session.authenticated || session.locked) {
-    return <><Sky /><Login locked={Boolean(session.locked)} hasPin={Boolean(session.hasPin)} onIn={refresh} /></>
+    return <><Atmosphere /><Login locked={Boolean(session.locked)} hasPin={Boolean(session.hasPin)} onIn={refresh} /></>
   }
   return (
     <>
-    <Sky />
+    <Atmosphere />
     <Shell productName={session.productName ?? 'Talos'} tagline={session.tagline ?? ''} demo={session.demo} onLock={() => api('/api/auth/lock', { method: 'POST' }).then(refresh)}>
       <Routes>
         <Route path="/" element={<Today name={session.user?.displayName ?? ''} />} />

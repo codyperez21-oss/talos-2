@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { api, when } from '../lib/api'
 import { humanLabel, waited } from '../lib/present'
 import { Mark } from '../components/Mark'
+import { HoldConfirm } from '../components/HoldConfirm'
+import { playTone } from '../lib/sound'
 
 type Card = {
   id: string
@@ -100,6 +102,7 @@ export function Approvals() {
         : result.undo_until
           ? 'Recorded. Undo is open until it leaves.'
           : 'Recorded.'
+      playTone('confirm')
       setFlashId(card.id)
       setToast({ text, family: card.family, id: card.id, until: result.undo_until ? new Date(result.undo_until).getTime() : null })
       if (!result.undo_until) load()
@@ -115,7 +118,7 @@ export function Approvals() {
     load()
   }
   if (!queue) return <section className="page"><p className="kicker">Approvals</p></section>
-  const label = card?.family === 'text' && card.detail.recipientMode === 'single' ? 'Approve and send' : card?.family === 'text' ? 'Approve for Hermes' : 'Approve'
+  const label = card?.family === 'text' && card.detail.recipientMode === 'single' ? 'Approve and send' : card?.family === 'text' ? 'Approve batch' : 'Approve'
   const history = card ? queue.history.filter((item) => item.businessName === card.businessName) : []
   return (
     <section className="page">
@@ -182,19 +185,19 @@ export function Approvals() {
             <div className="row">
               {card.family === 'delivery' ? (
                 <>
-                  <button className="solid" onClick={() => act('retry', { confirm: true })}>Retry</button>
+                  <HoldConfirm label="Retry" onConfirm={() => act('retry', { confirm: true })} />
                   <button className="quiet" onClick={() => act('send_now', { confirm: true })}>Send now</button>
                   <button className="danger" onClick={() => act('dismiss')}>Dismiss</button>
                 </>
               ) : card.family === 'lead' ? (
                 <>
-                  <button className="solid" onClick={() => act('mark_call_ready')}>Call ready</button>
+                  <HoldConfirm label="Call ready" onConfirm={() => act('mark_call_ready')} />
                   <button className="quiet" onClick={() => act('hold')}>Hold</button>
                   <button className="danger" onClick={() => act('do_not_contact')}>Do not contact</button>
                 </>
               ) : card.family === 'action_item' ? (
                 <>
-                  <button className="solid" onClick={() => act('approve')}>Approve</button>
+                  <HoldConfirm label="Approve" onConfirm={() => act('approve')} />
                   {Array.isArray(card.detail.options) ? (card.detail.options as { id: string; label: string }[]).map((option) => (
                     <button key={option.id} className="quiet" onClick={() => act('option', { optionId: option.id })}>{option.label}</button>
                   )) : null}
@@ -202,7 +205,7 @@ export function Approvals() {
                 </>
               ) : (
                 <>
-                  <button className="solid" onClick={() => act(editing ? 'edit' : 'approve')}>{editing ? 'Save and approve' : label}</button>
+                  <HoldConfirm label={editing ? 'Save and approve' : label} onConfirm={() => act(editing ? 'edit' : 'approve')} />
                   <button className="quiet" onClick={() => setEditing(true)}>Edit</button>
                   <button className="quiet" onClick={() => act('hold')}>Hold</button>
                   <button className="danger" onClick={() => act('reject')}>Reject</button>
@@ -210,10 +213,10 @@ export function Approvals() {
               )}
             </div>
             {error ? <p className="error">{error}</p> : null}
-            <p className="muted">Swipe right to approve a text, left to reject. Keys j k a h r e u.</p>
+            <p className="muted">Hold the control to confirm. Swipe right to approve a text, left to reject. Keys j k a h r e u.</p>
             <div className="meander" />
             <h3>History</h3>
-            {history.length === 0 ? <p className="muted">Nothing recorded for this house yet.</p> : (
+            {history.length === 0 ? <p className="muted">Nothing recorded for this workspace yet.</p> : (
               <ol className="timeline">
                 {history.slice(0, 6).map((item) => (
                   <li className="time-item" key={item.id}><strong>{item.label}</strong> {item.title}<p className="muted">{when(item.when)}</p></li>

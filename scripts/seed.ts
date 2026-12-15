@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { writeFileSync } from 'node:fs'
 import { DateTime } from 'luxon'
 import type { Db } from '../server/db'
@@ -14,19 +14,70 @@ import {
 
 const EMAIL = 'cody@example.com'
 
+const QUOTE_LINES = [
+  { body: 'Measure twice. The day is already moving.', tone: 'focus', attribution: 'Talos' },
+  { body: 'The queue is a list, not a verdict. Take the next true thing.', tone: 'calm', attribution: 'Talos' },
+  { body: 'One clear decision beats a tidy stack of maybes.', tone: 'motivate', attribution: 'Talos' },
+  { body: 'Keep the morning small enough to finish.', tone: 'focus', attribution: 'Talos' },
+]
+
+const BUSINESS_COPY = [
+  { slug: 'rvltn', epithet: 'Clients and sessions', deityName: 'Practice' },
+  { slug: 'replete', epithet: 'Clinics and outreach', deityName: 'Clinics' },
+  { slug: 'social', epithet: 'Public posts', deityName: 'Social' },
+  { slug: 'docket', epithet: 'The channel', deityName: 'Channel' },
+  { slug: 'tyche', epithet: 'Paper only', deityName: 'Trading' },
+  { slug: 'nido', epithet: 'A project, still forming', deityName: 'Project' },
+]
+
+const BOT_COPY = [
+  { slug: 'hermes', name: 'Coordinator', epithet: 'Routes the day' },
+  { slug: 'chiron', name: 'Practice', epithet: 'Clients and sessions' },
+  { slug: 'apollo', name: 'Clinics', epithet: 'Clinics and outreach' },
+  { slug: 'pheme', name: 'Social', epithet: 'Public posts' },
+  { slug: 'endeavour', name: 'Channel', epithet: 'The channel' },
+  { slug: 'tyche', name: 'Trading', epithet: 'Paper only' },
+]
+
+async function insertQuotes(db: Db, tenantId: string) {
+  await db.insert(quotes).values(QUOTE_LINES.map((row) => ({
+    id: sha256Hex(`quote:${row.body}`).slice(0, 32),
+    tenantId,
+    body: row.body,
+    tone: row.tone,
+    attribution: row.attribution,
+    active: true,
+  })))
+}
+
+async function refreshDemoCopy(db: Db, tenantId: string) {
+  await db.update(tenants).set({ name: 'Talos', tagline: 'Private command center' }).where(eq(tenants.id, tenantId))
+  await db.delete(quotes).where(eq(quotes.tenantId, tenantId))
+  await insertQuotes(db, tenantId)
+  for (const row of BUSINESS_COPY) {
+    await db.update(businesses).set({ epithet: row.epithet, deityName: row.deityName }).where(and(eq(businesses.tenantId, tenantId), eq(businesses.slug, row.slug)))
+  }
+  for (const row of BOT_COPY) {
+    await db.update(bots).set({ displayName: row.name, epithet: row.epithet }).where(and(eq(bots.tenantId, tenantId), eq(bots.slug, row.slug)))
+  }
+}
+
 export async function seed(db: Db): Promise<{ created: boolean }> {
   if (isProd() && !isDemoBuild() && process.env.SEED_CONFIRM !== 'yes') {
     throw new Error('Refusing to seed a production database without SEED_CONFIRM=yes')
   }
   const existing = (await db.select().from(users).where(eq(users.email, EMAIL)))[0]
-  if (existing) return { created: false }
+  if (existing) {
+    if (isDemoBuild()) await refreshDemoCopy(db, existing.tenantId)
+    return { created: false }
+  }
 
   const now = DateTime.now().setZone('America/New_York')
   const weekOf = now.startOf('week').toISODate() ?? '2026-12-14'
   const prevWeek = now.startOf('week').minus({ weeks: 1 }).toISODate() ?? '2026-12-07'
   const tenantId = id()
   await db.insert(tenants).values({
-    id: tenantId, name: 'House', productName: 'Talos', tagline: 'Old gods in a future world',
+    id: tenantId, name: 'Talos', productName: 'Talos', tagline: 'Private command center',
     timezone: 'America/New_York', quietStart: 8, quietEnd: 21, undoMs: 8000,
   })
   const userId = id()
@@ -41,21 +92,21 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
   const tradingId = id()
   const ventureId = id()
   await db.insert(businesses).values([
-    { id: practiceId, tenantId, slug: 'rvltn', name: 'RVLTN Performance', kind: 'practice', epithet: 'The work of the hands', deityName: 'Chiron', glyph: 'Χ', hue: 32, sortOrder: 1, expectsWeekly: true, config: { initial_cents: 25000, initial_minutes: 90, session_cents: 20000, session_minutes: 60, checkin_template: 'Checking in the day after. How did the session sit with you?', review_line: 'If it helped, a short review helps the next person find the work: https://example.com/review' } },
-    { id: outreachId, tenantId, slug: 'replete', name: 'Replete RX', kind: 'outreach', epithet: 'The one who opens the door', deityName: 'Apollo', glyph: 'Α', hue: 198, sortOrder: 2, expectsWeekly: true, config: {} },
-    { id: socialId, tenantId, slug: 'social', name: 'Social', kind: 'social', epithet: 'What is said in public', deityName: 'Pheme', glyph: 'Φ', hue: 278, sortOrder: 3, expectsWeekly: true, config: {} },
-    { id: channelId, tenantId, slug: 'docket', name: 'White Collar Docket', kind: 'channel', epithet: 'The long telling', deityName: 'Endeavour', glyph: 'Ε', hue: 18, sortOrder: 4, expectsWeekly: true, config: {} },
-    { id: tradingId, tenantId, slug: 'tyche', name: 'Paper book', kind: 'trading', epithet: 'Fortune, on paper', deityName: 'Tyche', glyph: 'Τ', hue: 152, sortOrder: 5, expectsWeekly: false, config: {} },
-    { id: ventureId, tenantId, slug: 'nido', name: 'Nido', kind: 'venture', epithet: 'A house, still becoming', deityName: 'Hestia', glyph: 'Η', hue: 348, sortOrder: 6, expectsWeekly: false, config: { phase: 'deal_formation' } },
+    { id: practiceId, tenantId, slug: 'rvltn', name: 'RVLTN Performance', kind: 'practice', epithet: 'Clients and sessions', deityName: 'Practice', glyph: 'Χ', hue: 32, sortOrder: 1, expectsWeekly: true, config: { initial_cents: 25000, initial_minutes: 90, session_cents: 20000, session_minutes: 60, checkin_template: 'Checking in the day after. How did the session sit with you?', review_line: 'If it helped, a short review helps the next person find the work: https://example.com/review' } },
+    { id: outreachId, tenantId, slug: 'replete', name: 'Replete RX', kind: 'outreach', epithet: 'Clinics and outreach', deityName: 'Clinics', glyph: 'Α', hue: 198, sortOrder: 2, expectsWeekly: true, config: {} },
+    { id: socialId, tenantId, slug: 'social', name: 'Social', kind: 'social', epithet: 'Public posts', deityName: 'Social', glyph: 'Φ', hue: 278, sortOrder: 3, expectsWeekly: true, config: {} },
+    { id: channelId, tenantId, slug: 'docket', name: 'White Collar Docket', kind: 'channel', epithet: 'The channel', deityName: 'Channel', glyph: 'Ε', hue: 18, sortOrder: 4, expectsWeekly: true, config: {} },
+    { id: tradingId, tenantId, slug: 'tyche', name: 'Paper book', kind: 'trading', epithet: 'Paper only', deityName: 'Trading', glyph: 'Τ', hue: 152, sortOrder: 5, expectsWeekly: false, config: {} },
+    { id: ventureId, tenantId, slug: 'nido', name: 'Nido', kind: 'venture', epithet: 'A project, still forming', deityName: 'Project', glyph: 'Η', hue: 348, sortOrder: 6, expectsWeekly: false, config: { phase: 'deal_formation' } },
   ])
 
   const botRows = [
-    { slug: 'hermes', name: 'Hermes', epithet: 'Messenger', glyph: 'Ψ', hue: 42, role: 'Coordinator', businessId: null as string | null, coordinator: true, order: 0 },
-    { slug: 'chiron', name: 'Chiron', epithet: 'Healer', glyph: 'Χ', hue: 32, role: 'Practice', businessId: practiceId, coordinator: false, order: 1 },
-    { slug: 'apollo', name: 'Apollo', epithet: 'Outreach', glyph: 'Α', hue: 198, role: 'Clinics', businessId: outreachId, coordinator: false, order: 2 },
-    { slug: 'pheme', name: 'Pheme', epithet: 'Rumor, aimed', glyph: 'Φ', hue: 278, role: 'Social', businessId: socialId, coordinator: false, order: 3 },
-    { slug: 'endeavour', name: 'Endeavour', epithet: 'The channel', glyph: 'Ε', hue: 18, role: 'YouTube', businessId: channelId, coordinator: false, order: 4 },
-    { slug: 'tyche', name: 'Tyche', epithet: 'Fortune', glyph: 'Τ', hue: 152, role: 'Paper trading', businessId: tradingId, coordinator: false, order: 5 },
+    { slug: 'hermes', name: 'Coordinator', epithet: 'Routes the day', glyph: 'Ψ', hue: 42, role: 'Coordinator', businessId: null as string | null, coordinator: true, order: 0 },
+    { slug: 'chiron', name: 'Practice', epithet: 'Clients and sessions', glyph: 'Χ', hue: 32, role: 'Practice', businessId: practiceId, coordinator: false, order: 1 },
+    { slug: 'apollo', name: 'Clinics', epithet: 'Clinics and outreach', glyph: 'Α', hue: 198, role: 'Clinics', businessId: outreachId, coordinator: false, order: 2 },
+    { slug: 'pheme', name: 'Social', epithet: 'Public posts', glyph: 'Φ', hue: 278, role: 'Social', businessId: socialId, coordinator: false, order: 3 },
+    { slug: 'endeavour', name: 'Channel', epithet: 'The channel', glyph: 'Ε', hue: 18, role: 'Channel', businessId: channelId, coordinator: false, order: 4 },
+    { slug: 'tyche', name: 'Trading', epithet: 'Paper only', glyph: 'Τ', hue: 152, role: 'Paper trading', businessId: tradingId, coordinator: false, order: 5 },
   ]
   const botIds: Record<string, string> = {}
   for (const bot of botRows) {
@@ -209,11 +260,11 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
     })
     return reportId
   }
-  await report('chiron', practiceId, 'Hands', 'Three people on the books, one balance still open, one day-after note waiting.', { Sessions: 6, Revenue: 1200 }, { Sessions: 4, Revenue: 800 })
-  const apolloReport = await report('apollo', outreachId, 'Doors', 'Two clinics are hot enough to need you. The Tuesday batch is waiting.', { Emails: 40, Replies: 6 }, { Emails: 28, Replies: 3 })
-  await report('pheme', socialId, 'Voice', 'The Thursday batch is short and ready.', { Posts: 8, Saves: 120 }, { Posts: 6, Saves: 90 })
-  await report('endeavour', channelId, 'The telling', 'A draft outline is the only thing moving this week.', { Views: 2400, WatchHours: 180 }, { Views: 2100, WatchHours: 160 })
-  await report('hermes', practiceId, 'The week', 'The queue is real. Nothing in it is a guess.', { OpenItems: 8 }, { OpenItems: 5 })
+  await report('chiron', practiceId, 'Sessions', 'Three people on the books, one balance still open, one day-after note waiting.', { Sessions: 6, Revenue: 1200 }, { Sessions: 4, Revenue: 800 })
+  const apolloReport = await report('apollo', outreachId, 'Clinics', 'Two clinics are hot enough to need you. The Tuesday batch is waiting.', { Emails: 40, Replies: 6 }, { Emails: 28, Replies: 3 })
+  await report('pheme', socialId, 'Social', 'The Thursday batch is short and ready.', { Posts: 8, Saves: 120 }, { Posts: 6, Saves: 90 })
+  await report('endeavour', channelId, 'Channel', 'A draft outline is the only thing moving this week.', { Views: 2400, WatchHours: 180 }, { Views: 2100, WatchHours: 160 })
+  await report('hermes', practiceId, 'Week', 'The queue is real. Nothing in it is a guess.', { OpenItems: 8 }, { OpenItems: 5 })
   await db.insert(actionItems).values({
     id: id(), tenantId, businessId: outreachId, reportId: apolloReport, itemKey: 'call-ready', sourceBot: 'apollo', weekOf,
     kind: 'decision', text: 'Call the two clinics marked ready before Friday.', options: [{ id: 'thu', label: 'Thursday afternoon' }, { id: 'fri', label: 'Friday morning' }],
@@ -242,7 +293,7 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
     { id: id(), tenantId, businessId: outreachId, watch: 'peptide', category: 'Paper', title: 'A dosing review with a small sample', summary: 'Useful for the question it asks, not for a recommendation.', sourceUrl: 'https://example.com/paper', foundDate: weekOf },
     { id: id(), tenantId, businessId: outreachId, watch: 'recovery', category: 'Clinic', title: 'Evening recovery blocks are filling', summary: 'Three clinics mentioned the same hour.', foundDate: weekOf },
   ])
-  await db.insert(quotes).values({ id: id(), tenantId, body: 'Measure twice. The day is already moving.', tone: 'steady', attribution: 'House', active: true })
+  await insertQuotes(db, tenantId)
   await db.insert(briefs).values({ id: id(), tenantId, kind: 'morning', briefDate: now.toISODate() ?? '', body: 'Two clinics need a decision, one text failed to leave the phone, and the day-after note is in the queue.' })
   await db.insert(botMessages).values({
     id: id(), tenantId, userId, toBot: 'hermes', text: 'What is waiting on me?', status: 'done', clientMsgId: 'demo-hello',

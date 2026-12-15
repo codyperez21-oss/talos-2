@@ -20,7 +20,7 @@ export function Weekly() {
   return (
     <section className="page">
       <p className="kicker">Week of {data.weekOf} · due {data.deadlineLabel}{data.deadlinePassed ? ' · past due' : ''}</p>
-      <h2 className="display">The week, told back</h2>
+      <h2 className="display">Weekly review</h2>
       <div className="row">{data.weeks.map((item) => <button key={item} className={item === data.weekOf ? 'solid' : 'quiet'} onClick={() => setWeek(item)}>{item}</button>)}</div>
       <div className="grid cards">
         {data.reports.map((report) => (

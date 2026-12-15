@@ -10,6 +10,13 @@ const DATA_DIR = 'idb://talos-demo'
 type Indexed = Database & { sync: () => Promise<void> }
 
 let database: Indexed | null = null
+let installed = false
+let markReady: () => void = () => undefined
+let failReady: (error: unknown) => void = () => undefined
+let ready = new Promise<void>((resolve, reject) => {
+  markReady = resolve
+  failReady = reject
+})
 
 function readJar(): Record<string, string> {
   try {
@@ -43,13 +50,20 @@ function apiPath(url: URL): string | null {
   return null
 }
 
-function installFetch(): void {
+export function installFetch(): void {
+  if (installed) return
+  installed = true
   const native = window.fetch.bind(window)
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = input instanceof Request ? input.url : String(input)
     const url = new URL(raw, location.href)
     const localPath = url.origin === location.origin ? apiPath(url) : null
     if (localPath) {
+      try {
+        await ready
+      } catch {
+        return new Response(JSON.stringify({ ok: false, error: 'boot_failed' }), { status: 503, headers: { 'content-type': 'application/json' } })
+      }
       const { createApp } = await import('../server/http/app')
       if (!database) return new Response(JSON.stringify({ ok: false, error: 'booting' }), { status: 503, headers: { 'content-type': 'application/json' } })
       const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
@@ -102,16 +116,23 @@ async function openHouse(): Promise<void> {
 export async function boot(): Promise<void> {
   installFetch()
   try {
-    await openHouse()
-  } catch {
-    if (database) {
-      await database.exec('drop schema if exists public cascade').catch(() => undefined)
-      await database.exec('create schema public').catch(() => undefined)
-      await database.sync().catch(() => undefined)
-      await database.close().catch(() => undefined)
-      database = null
+    try {
+      await openHouse()
+    } catch {
+      if (database) {
+        await database.exec('drop schema if exists public cascade').catch(() => undefined)
+        await database.exec('create schema public').catch(() => undefined)
+        await database.sync().catch(() => undefined)
+        await database.close().catch(() => undefined)
+        database = null
+      }
+      await openHouse()
     }
-    await openHouse()
+    markReady()
+  } catch (error) {
+    failReady(error)
+    window.dispatchEvent(new CustomEvent('talos-boot-error'))
+    throw error
   }
   window.__talosReset = reset
 }

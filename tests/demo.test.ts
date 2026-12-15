@@ -6,6 +6,7 @@ import { isDemoBuild } from '../server/lib'
 import { createApp } from '../server/http/app'
 import { gatewayFor } from '../server/http/context'
 import { seed } from '../scripts/seed'
+import { quotes } from '../server/schema'
 import { makeWorld } from './helpers'
 
 const env = { ...process.env }
@@ -36,6 +37,12 @@ describe('demo build gates', () => {
     process.env.DEMO_BUILD = '1'
     const seeded = await seed(database.db)
     expect(seeded.created).toBe(true)
+    const first = await database.db.select().from(quotes)
+    const again = await seed(database.db)
+    expect(again.created).toBe(false)
+    const second = await database.db.select().from(quotes)
+    expect(second.map((row) => row.id).sort()).toEqual(first.map((row) => row.id).sort())
+    expect(second.every((row) => row.attribution !== 'House')).toBe(true)
     await database.close()
   })
 

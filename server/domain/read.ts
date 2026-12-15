@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, lte } from 'drizzle-orm'
 import { DateTime } from 'luxon'
 import type { Db } from '../db'
+import { quoteForDay } from '../../shared/quote'
 import { civilDate, greetingFor, iso } from '../lib'
 import {
   actionItems, bots, briefs, briefDismissals, businesses, clientNotes, clients, clinics,
@@ -16,7 +17,8 @@ export async function todayPayload(db: Db, userId: string, tenantId: string, now
   const user = (await db.select().from(users).where(eq(users.id, userId)))[0]
   const zone = tenant.timezone
   const queue = await loadQueue(db, tenantId, now)
-  const quote = (await db.select().from(quotes).where(and(eq(quotes.tenantId, tenantId), eq(quotes.active, true))).orderBy(desc(quotes.createdAt)))[0]
+  const quoteRows = await db.select().from(quotes).where(and(eq(quotes.tenantId, tenantId), eq(quotes.active, true))).orderBy(quotes.id)
+  const quote = quoteForDay(quoteRows, civilDate(now, zone))
   const briefRows = await db.select().from(briefs).where(and(eq(briefs.tenantId, tenantId), eq(briefs.kind, 'morning'), eq(briefs.briefDate, civilDate(now, zone))))
   const brief = briefRows[0]
   const dismissed = brief ? (await db.select().from(briefDismissals).where(and(eq(briefDismissals.briefId, brief.id), eq(briefDismissals.userId, userId))))[0] : null

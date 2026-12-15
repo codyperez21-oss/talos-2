@@ -11,6 +11,7 @@ export default defineConfig({
   define: {
     'process.env.DEMO_BUILD': JSON.stringify('1'),
     'import.meta.env.VITE_API_URL': JSON.stringify(''),
+    'import.meta.env.VITE_DEMO': JSON.stringify('1'),
     global: 'globalThis',
   },
   resolve: {

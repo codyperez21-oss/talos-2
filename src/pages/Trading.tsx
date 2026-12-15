@@ -15,7 +15,7 @@ export function Trading() {
         {data.business?.glyph ? <Mark glyph={data.business.glyph} /> : null}
         <div>
           <p className="kicker">{data.business?.name} · paper only</p>
-          <h2 className="display">Fortune, unread as an order</h2>
+          <h2 className="display">Paper book</h2>
         </div>
       </div>
       <p className="lede">This page displays what the trading bot posts. It cannot place a trade.</p>
