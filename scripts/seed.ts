@@ -1,0 +1,240 @@
+import { eq } from 'drizzle-orm'
+import { writeFileSync } from 'node:fs'
+import { DateTime } from 'luxon'
+import type { Db } from '../server/db'
+import { getDatabase, migrate } from '../server/db'
+import { id, isProd, mintApiKey, sha256Hex } from '../server/lib'
+import {
+  actionItems, apiKeys, appointmentProposals, blockedAddresses, botMessages, bots, briefs, businesses,
+  clientNotes, clients, clinicTouchpoints, clinics, commissionOrders, draftRecipients, gatewayStatus,
+  leads, nidoItems, nidoLog, packages, payments, practiceSessions, quotes, smsLedger, socialBatches,
+  socialItems, tenants, textDrafts, tradingSnapshots, users, watchBriefs, watchItems, weeklyReports,
+  outreachBatches, outreachDrafts,
+} from '../server/schema'
+
+const EMAIL = 'cody@example.com'
+
+export async function seed(db: Db): Promise<{ created: boolean }> {
+  if (isProd() && process.env.SEED_CONFIRM !== 'yes') {
+    throw new Error('Refusing to seed a production database without SEED_CONFIRM=yes')
+  }
+  const existing = (await db.select().from(users).where(eq(users.email, EMAIL)))[0]
+  if (existing) return { created: false }
+
+  const now = DateTime.now().setZone('America/New_York')
+  const weekOf = now.startOf('week').toISODate() ?? '2026-12-14'
+  const prevWeek = now.startOf('week').minus({ weeks: 1 }).toISODate() ?? '2026-12-07'
+  const tenantId = id()
+  await db.insert(tenants).values({
+    id: tenantId, name: 'House', productName: 'Talos', tagline: 'Old gods in a future world',
+    timezone: 'America/New_York', quietStart: 8, quietEnd: 21, undoMs: 8000,
+  })
+  const userId = id()
+  await db.insert(users).values({
+    id: userId, tenantId, email: EMAIL, displayName: 'Cody Perez', phoneE164: '+15555550199', role: 'owner',
+  })
+
+  const practiceId = id()
+  const outreachId = id()
+  const socialId = id()
+  const channelId = id()
+  const tradingId = id()
+  const ventureId = id()
+  await db.insert(businesses).values([
+    { id: practiceId, tenantId, slug: 'rvltn', name: 'RVLTN Performance', kind: 'practice', epithet: 'The work of the hands', deityName: 'Chiron', glyph: 'Χ', hue: 32, sortOrder: 1, expectsWeekly: true, config: { initial_cents: 25000, initial_minutes: 90, session_cents: 20000, session_minutes: 60, checkin_template: 'Checking in the day after. How did the session sit with you?', review_line: 'If it helped, a short review helps the next person find the work: https://example.com/review' } },
+    { id: outreachId, tenantId, slug: 'replete', name: 'Replete RX', kind: 'outreach', epithet: 'The one who opens the door', deityName: 'Apollo', glyph: 'Α', hue: 198, sortOrder: 2, expectsWeekly: true, config: {} },
+    { id: socialId, tenantId, slug: 'social', name: 'Social', kind: 'social', epithet: 'What is said in public', deityName: 'Pheme', glyph: 'Φ', hue: 278, sortOrder: 3, expectsWeekly: true, config: {} },
+    { id: channelId, tenantId, slug: 'docket', name: 'White Collar Docket', kind: 'channel', epithet: 'The long telling', deityName: 'Endeavour', glyph: 'Ε', hue: 18, sortOrder: 4, expectsWeekly: true, config: {} },
+    { id: tradingId, tenantId, slug: 'tyche', name: 'Paper book', kind: 'trading', epithet: 'Fortune, on paper', deityName: 'Tyche', glyph: 'Τ', hue: 152, sortOrder: 5, expectsWeekly: false, config: {} },
+    { id: ventureId, tenantId, slug: 'nido', name: 'Nido', kind: 'venture', epithet: 'A house, still becoming', deityName: 'Hestia', glyph: 'Η', hue: 348, sortOrder: 6, expectsWeekly: false, config: { phase: 'deal_formation' } },
+  ])
+
+  const botRows = [
+    { slug: 'hermes', name: 'Hermes', epithet: 'Messenger', glyph: 'Ψ', hue: 42, role: 'Coordinator', businessId: null as string | null, coordinator: true, order: 0 },
+    { slug: 'chiron', name: 'Chiron', epithet: 'Healer', glyph: 'Χ', hue: 32, role: 'Practice', businessId: practiceId, coordinator: false, order: 1 },
+    { slug: 'apollo', name: 'Apollo', epithet: 'Outreach', glyph: 'Α', hue: 198, role: 'Clinics', businessId: outreachId, coordinator: false, order: 2 },
+    { slug: 'pheme', name: 'Pheme', epithet: 'Rumor, aimed', glyph: 'Φ', hue: 278, role: 'Social', businessId: socialId, coordinator: false, order: 3 },
+    { slug: 'endeavour', name: 'Endeavour', epithet: 'The channel', glyph: 'Ε', hue: 18, role: 'YouTube', businessId: channelId, coordinator: false, order: 4 },
+    { slug: 'tyche', name: 'Tyche', epithet: 'Fortune', glyph: 'Τ', hue: 152, role: 'Paper trading', businessId: tradingId, coordinator: false, order: 5 },
+  ]
+  const botIds: Record<string, string> = {}
+  for (const bot of botRows) {
+    const botId = id()
+    botIds[bot.slug] = botId
+    await db.insert(bots).values({
+      id: botId, tenantId, businessId: bot.businessId, slug: bot.slug, displayName: bot.name, epithet: bot.epithet,
+      glyph: bot.glyph, hue: bot.hue, roleLabel: bot.role, coordinator: bot.coordinator, expectsWeekly: bot.slug !== 'tyche',
+      sortOrder: bot.order, lastActivityAt: now.toJSDate(), lastReportAt: bot.slug === 'tyche' ? null : now.toJSDate(),
+    })
+  }
+
+  const lines = ['Demo API keys. Shown once. These open only the seeded workspace.', '']
+  for (const bot of botRows) {
+    const minted = mintApiKey()
+    await db.insert(apiKeys).values({
+      id: id(), tenantId, botId: botIds[bot.slug], label: bot.name, prefix: minted.prefix, hash: minted.hash,
+      scopes: bot.coordinator ? ['coordinator', 'ingest'] : ['ingest'],
+      businessIds: bot.businessId ? [bot.businessId] : null,
+    })
+    lines.push(`${bot.slug} ${minted.token}`)
+  }
+  writeFileSync('.demo-keys', `${lines.join('\n')}\n`)
+  console.log(lines.join('\n'))
+
+  const lena = id()
+  const chris = id()
+  const priya = id()
+  const owen = id()
+  const maya = id()
+  await db.insert(clients).values([
+    { id: lena, tenantId, businessId: practiceId, externalId: 'demo-lena', name: 'Lena Ortiz', phone: '+15555550110', email: 'lena@example.com', address: '14 Cedar Court', status: 'active', clientType: 'recovery', billingMode: 'package', statusSummary: 'Afternoon arrivals' },
+    { id: chris, tenantId, businessId: practiceId, externalId: 'demo-chris', name: 'Chris Adeyemi', phone: '+15555550111', email: 'chris@example.com', address: 'Studio', status: 'active', clientType: 'training', billingMode: 'per_session', statusSummary: 'Trains at the studio' },
+    { id: priya, tenantId, businessId: practiceId, externalId: 'demo-priya', name: 'Priya Shah', phone: '+15555550112', email: 'priya@example.com', address: '88 Market Street', status: 'active', clientType: 'recovery', billingMode: 'package' },
+    { id: owen, tenantId, businessId: practiceId, externalId: 'demo-owen', name: 'Owen Blake', phone: '+15555550113', status: 'inactive', clientType: 'recovery', billingMode: 'package' },
+    { id: maya, tenantId, businessId: practiceId, externalId: 'demo-maya', name: 'Maya Chen', phone: '+15555550114', email: 'maya@example.com', address: '2 River Road', status: 'active', clientType: 'recovery', billingMode: 'per_session' },
+  ])
+  await db.insert(clientNotes).values([
+    { id: id(), tenantId, clientId: lena, body: 'Prefers the side door. Building code is on the lockbox. Parking is on the street.' },
+    { id: id(), tenantId, clientId: chris, body: 'Studio sessions. Bring the second mat when the floor is cold.' },
+  ])
+  await db.insert(packages).values([
+    { id: id(), tenantId, businessId: practiceId, clientId: lena, externalId: 'demo-pack-lena', sessionType: 'recovery', sessionsPurchased: 8, sessionsUsed: 3, priceCents: 160000, purchasedOn: now.toISODate(), renewalStatus: 'active' },
+    { id: id(), tenantId, businessId: practiceId, clientId: priya, externalId: 'demo-pack-priya', sessionType: 'recovery', sessionsPurchased: 4, sessionsUsed: 1, priceCents: 80000, purchasedOn: now.minus({ weeks: 2 }).toISODate(), renewalStatus: 'active' },
+  ])
+  const completed = now.minus({ hours: 30 }).toJSDate()
+  const upcoming = now.plus({ hours: 3 }).startOf('hour').toJSDate()
+  const sessionId = id()
+  await db.insert(practiceSessions).values([
+    { id: sessionId, tenantId, businessId: practiceId, clientId: lena, externalId: 'demo-session-lena', startsAt: completed, endsAt: new Date(completed.getTime() + 60 * 60 * 1000), location: '14 Cedar Court', sessionType: 'recovery', status: 'completed', nonclinicalNote: 'Arrived on time. Left with the usual homework.' },
+    { id: id(), tenantId, businessId: practiceId, clientId: chris, externalId: 'demo-session-chris', startsAt: upcoming, endsAt: new Date(upcoming.getTime() + 60 * 60 * 1000), location: 'Studio', sessionType: 'training', status: 'scheduled' },
+    { id: id(), tenantId, businessId: practiceId, clientId: priya, startsAt: now.minus({ days: 6 }).toJSDate(), location: '88 Market Street', sessionType: 'recovery', status: 'completed' },
+  ])
+  await db.insert(payments).values({ id: id(), tenantId, businessId: practiceId, clientId: maya, externalId: 'demo-pay-maya', label: 'Session balance', amountCents: 20000, paidCents: 0 })
+
+  const confirm = 'Your session is confirmed for tomorrow. Reply if you need a different time.'
+  const group = 'You are both on the calendar for Thursday. Reply if that time no longer works.'
+  const checkin = 'Checking in the day after. How did the session sit with you?\n\nIf it helped, a short review helps the next person find the work: https://example.com/review'
+  const failed = 'This note is waiting on a retry. Nothing new was added.'
+  const singleId = id()
+  const groupId = id()
+  const checkId = id()
+  const failId = id()
+  await db.insert(textDrafts).values([
+    { id: singleId, tenantId, businessId: practiceId, draftKey: 'demo-confirm', clientId: chris, recipientMode: 'single', purpose: 'session_confirmation', threadRef: 'session:upcoming', draftText: confirm, draftHash: sha256Hex(confirm), status: 'pending', expiresAt: now.plus({ hours: 20 }).toJSDate() },
+    { id: groupId, tenantId, businessId: practiceId, draftKey: 'demo-group', recipientMode: 'group', purpose: 'schedule_note', threadRef: 'group:thursday', draftText: group, draftHash: sha256Hex(group), status: 'pending', expiresAt: now.plus({ hours: 30 }).toJSDate() },
+    { id: checkId, tenantId, businessId: practiceId, draftKey: `dayafter-${sessionId}`, clientId: lena, recipientMode: 'single', purpose: 'day_after_checkin', threadRef: `session:${sessionId}`, draftText: checkin, draftHash: sha256Hex(checkin), status: 'pending', expiresAt: now.plus({ hours: 36 }).toJSDate() },
+    { id: failId, tenantId, businessId: practiceId, draftKey: 'demo-failed', clientId: maya, recipientMode: 'single', purpose: 'session_confirmation', threadRef: 'session:retry', draftText: failed, draftHash: sha256Hex(failed), finalText: failed, finalHash: sha256Hex(failed), status: 'approved', sendState: 'failed', sendError: 'not_sent:gateway_rejected', decidedAt: now.minus({ hours: 2 }).toJSDate() },
+  ])
+  await db.insert(draftRecipients).values([{ draftId: groupId, clientId: lena, sortOrder: 0 }, { draftId: groupId, clientId: chris, sortOrder: 1 }])
+  await db.insert(smsLedger).values({
+    id: id(), tenantId, businessId: practiceId, draftId: failId, clientId: maya, purpose: 'session_confirmation',
+    toPhone: '+15555550114', bodyText: failed, bodyHash: sha256Hex(failed), status: 'failed', error: 'not_sent:gateway_rejected',
+    idempotencyKey: `demo-fail:${failId}`, attempt: 1,
+  })
+  const proposalStart = now.plus({ days: 1 }).set({ hour: 10, minute: 0, second: 0, millisecond: 0 })
+  await db.insert(appointmentProposals).values({
+    id: id(), tenantId, businessId: practiceId, proposalKey: 'demo-thursday', clientId: priya,
+    startAt: proposalStart.toJSDate(), endAt: proposalStart.plus({ minutes: 60 }).toJSDate(), location: '88 Market Street',
+    sessionType: 'recovery', sourceSnippet: 'Thursday morning still works on my side.', status: 'pending', startKey: proposalStart.toUTC().toISO() ?? 'demo',
+  })
+
+  const harbor = id()
+  const north = id()
+  const elm = id()
+  await db.insert(leads).values([
+    { id: harbor, tenantId, businessId: outreachId, externalId: 'demo-harbor', practiceName: 'Harbor Spine', city: 'Savannah', status: 'hot_opportunity', publicEmail: 'front@harbor.example', needsDecision: true, lastTouchAt: now.minus({ days: 1 }).toJSDate() },
+    { id: north, tenantId, businessId: outreachId, externalId: 'demo-north', practiceName: 'North Clinic', city: 'Charleston', status: 'call_ready', publicEmail: 'desk@north.example', needsDecision: true, lastTouchAt: now.minus({ hours: 6 }).toJSDate() },
+    { id: elm, tenantId, businessId: outreachId, externalId: 'demo-elm', practiceName: 'Elm Street Practice', city: 'Augusta', status: 'replied', publicEmail: 'hello@elm.example' },
+    { id: id(), tenantId, businessId: outreachId, externalId: 'demo-quiet', practiceName: 'Quiet Hour Wellness', city: 'Macon', status: 'cold', publicEmail: 'info@quiet.example' },
+  ])
+  const batchId = id()
+  const letterA = 'Hello from the road. I work with clinics that want a cleaner recovery handoff, and I would like ten minutes this month.'
+  const letterB = 'Following the note from last week. If a short call is useful, I can take Thursday or Friday.'
+  await db.insert(outreachBatches).values({ id: batchId, tenantId, businessId: outreachId, batchKey: 'demo-tuesday', label: 'Tuesday clinics', status: 'pending', regions: ['Georgia coast'] })
+  await db.insert(outreachDrafts).values([
+    { id: id(), batchId, tenantId, leadId: elm, draftKey: 'elm-1', subject: 'A short introduction', draftText: letterA, draftHash: sha256Hex(letterA), status: 'pending', firstLine: letterA.slice(0, 80) },
+    { id: id(), batchId, tenantId, leadId: harbor, draftKey: 'harbor-1', subject: 'Thursday or Friday', draftText: letterB, draftHash: sha256Hex(letterB), status: 'pending', firstLine: letterB.slice(0, 80) },
+  ])
+  await db.insert(blockedAddresses).values({ id: id(), tenantId, businessId: outreachId, email: 'bounce@example.com', reason: 'Mailbox rejected the last note' })
+
+  const clinicA = id()
+  const clinicB = id()
+  await db.insert(clinics).values([
+    { id: clinicA, tenantId, businessId: outreachId, externalId: 'demo-clinic-lumen', name: 'Lumen Physical', contactName: 'Dr. I. Santos', address: 'Savannah', cadenceDays: 14, status: 'active', relationshipSummary: 'Sends a steady few people each month.', lastTouchAt: now.minus({ days: 4 }).toJSDate() },
+    { id: clinicB, tenantId, businessId: outreachId, externalId: 'demo-clinic-west', name: 'West End Clinic', contactName: 'Front desk', address: 'Augusta', cadenceDays: 14, status: 'active', relationshipSummary: 'Went quiet after the summer.', lastTouchAt: now.minus({ days: 40 }).toJSDate() },
+  ])
+  await db.insert(clinicTouchpoints).values({ id: id(), tenantId, clinicId: clinicA, happenedOn: now.minus({ days: 4 }).toISODate() ?? '2026-12-11', notes: 'Dropped off cards. They asked for the evening sheet.', source: 'manual' })
+  await db.insert(commissionOrders).values({ id: id(), tenantId, businessId: outreachId, clinicId: clinicA, orderNumber: 'DEMO-1008', customer: 'Walk-in referral', orderDate: now.toISODate(), commissionStatus: 'pending', orderStatus: 'paid', orderTotalCents: 18000, earnedCents: 2700, paidCents: 0, pendingCents: 2700 })
+
+  const socialIdBatch = id()
+  const comment = 'This is a clear explanation. Saving it for the people who ask the same question.'
+  await db.insert(socialBatches).values({ id: socialIdBatch, tenantId, businessId: socialId, batchKey: 'demo-thursday', label: 'Thursday comments', status: 'pending', expiresAt: now.plus({ days: 2 }).toJSDate() })
+  await db.insert(socialItems).values([
+    { id: id(), batchId: socialIdBatch, tenantId, itemNo: 1, platform: 'instagram', action: 'comment', targetHandle: '@example.clinic', draftText: comment, draftHash: sha256Hex(comment) },
+    { id: id(), batchId: socialIdBatch, tenantId, itemNo: 2, platform: 'instagram', action: 'follow', targetHandle: '@example.studio', draftText: '', draftHash: sha256Hex('') },
+  ])
+
+  const report = async (slug: string, businessId: string, title: string, summary: string, metrics: Record<string, number>, prev: Record<string, number>) => {
+    const reportId = id()
+    await db.insert(weeklyReports).values({
+      id: reportId, tenantId, businessId, botSlug: slug, weekOf, title, summary, metrics, prevMetrics: prev,
+      series: Object.keys(metrics).map((label) => ({ label, points: [{ date: prevWeek, value: prev[label] ?? 0 }, { date: weekOf, value: metrics[label] }] })),
+      upcoming: [{ at: now.plus({ days: 2 }).toISO() ?? '', label: 'Next check-in' }],
+    })
+    await db.insert(weeklyReports).values({
+      id: id(), tenantId, businessId, botSlug: slug, weekOf: prevWeek, title: `${title} (prior)`, summary: 'Prior week, seeded so the trend has a second point.', metrics: prev, prevMetrics: {},
+    })
+    return reportId
+  }
+  await report('chiron', practiceId, 'Hands', 'Three people on the books, one balance still open, one day-after note waiting.', { Sessions: 6, Revenue: 1200 }, { Sessions: 4, Revenue: 800 })
+  const apolloReport = await report('apollo', outreachId, 'Doors', 'Two clinics are hot enough to need you. The Tuesday batch is waiting.', { Emails: 40, Replies: 6 }, { Emails: 28, Replies: 3 })
+  await report('pheme', socialId, 'Voice', 'The Thursday batch is short and ready.', { Posts: 8, Saves: 120 }, { Posts: 6, Saves: 90 })
+  await report('endeavour', channelId, 'The telling', 'A draft outline is the only thing moving this week.', { Views: 2400, WatchHours: 180 }, { Views: 2100, WatchHours: 160 })
+  await report('hermes', practiceId, 'The week', 'The queue is real. Nothing in it is a guess.', { OpenItems: 8 }, { OpenItems: 5 })
+  await db.insert(actionItems).values({
+    id: id(), tenantId, businessId: outreachId, reportId: apolloReport, itemKey: 'call-ready', sourceBot: 'apollo', weekOf,
+    kind: 'decision', text: 'Call the two clinics marked ready before Friday.', options: [{ id: 'thu', label: 'Thursday afternoon' }, { id: 'fri', label: 'Friday morning' }],
+  })
+
+  await db.insert(tradingSnapshots).values({
+    id: id(), tenantId, businessId: tradingId, updatedAt: now.toJSDate(),
+    payload: {
+      plans: [{
+        name: 'Core sleeve', cash: 100000, dayPnl: 420, benchmark: 'A stand-in index',
+        positions: [{ symbol: 'DEMO', side: 'long', qty: 10, note: 'Paper only. This page never places an order.' }],
+      }],
+    },
+  })
+  await db.insert(nidoItems).values([
+    { id: id(), tenantId, businessId: ventureId, category: 'Deal', text: 'Confirm the letter of intent is the current copy', status: 'pending', sortOrder: 1 },
+    { id: id(), tenantId, businessId: ventureId, category: 'Site', text: 'Walk the second space before the month ends', status: 'waiting', sortOrder: 2 },
+    { id: id(), tenantId, businessId: ventureId, category: 'Brand', text: 'Name is settled. Mark is not.', status: 'pending', sortOrder: 3 },
+  ])
+  await db.insert(nidoLog).values({ id: id(), tenantId, businessId: ventureId, category: 'Deal', happenedOn: now.minus({ days: 3 }).toISODate() ?? '', contact: 'Counsel', notes: 'Asked for the cleaner draft. No numbers changed.' })
+  await db.insert(watchBriefs).values([
+    { id: id(), tenantId, businessId: outreachId, watch: 'peptide', weekOf, briefText: 'Two papers worth a slow read. Nothing here is a protocol.', actions: ['Skim the methods, ignore the headlines'] },
+    { id: id(), tenantId, businessId: outreachId, watch: 'recovery', weekOf, briefText: 'A quiet week in the recovery literature.', actions: [] },
+  ])
+  await db.insert(watchItems).values([
+    { id: id(), tenantId, businessId: outreachId, watch: 'peptide', category: 'Paper', title: 'A dosing review with a small sample', summary: 'Useful for the question it asks, not for a recommendation.', sourceUrl: 'https://example.com/paper', foundDate: weekOf },
+    { id: id(), tenantId, businessId: outreachId, watch: 'recovery', category: 'Clinic', title: 'Evening recovery blocks are filling', summary: 'Three clinics mentioned the same hour.', foundDate: weekOf },
+  ])
+  await db.insert(quotes).values({ id: id(), tenantId, body: 'Measure twice. The day is already moving.', tone: 'steady', attribution: 'House', active: true })
+  await db.insert(briefs).values({ id: id(), tenantId, kind: 'morning', briefDate: now.toISODate() ?? '', body: 'Two clinics need a decision, one text failed to leave the phone, and the day-after note is in the queue.' })
+  await db.insert(botMessages).values({
+    id: id(), tenantId, userId, toBot: 'hermes', text: 'What is waiting on me?', status: 'done', clientMsgId: 'demo-hello',
+    reply: 'A confirmation, a day-after note, a group message, and two clinics. The failed text can be retried from the queue.',
+    createdAt: now.minus({ minutes: 40 }).toJSDate(), updatedAt: now.minus({ minutes: 39 }).toJSDate(),
+  })
+  await db.insert(gatewayStatus).values({ tenantId, mode: 'stub', serverStatus: 'pass', deviceStatus: 'demo', detail: 'Demo gateway. No phone is connected.', checkedAt: now.toJSDate() })
+  return { created: true }
+}
+
+const entry = process.argv[1]?.includes('seed')
+if (entry) {
+  const database = await getDatabase()
+  await migrate(database)
+  const result = await seed(database.db)
+  console.log(result.created ? 'Seeded.' : 'Already seeded.')
+  await database.close()
+}

@@ -1,0 +1,238 @@
+openapi: 3.0.3
+info:
+  title: Talos bot API
+  version: "1.0.0"
+  description: |
+    Versioned HTTP API for the bots. Authenticate with X-Ingest-Key or Authorization Bearer.
+    The same operations are mounted at /api/v1/grok-ingest, /api/v1/grok-decisions,
+    /api/v1/grok-bot-messages, and /api/v1/grok-rvltn-clients.
+servers:
+  - url: /api/v1
+paths:
+  /ingest:
+    post:
+      operationId: ingest
+      summary: Accept one event, a batch, or a dry run
+      parameters:
+        - $ref: "#/components/parameters/IngestKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/Event"
+                - type: array
+                  maxItems: 100
+                  items:
+                    $ref: "#/components/schemas/Event"
+                - type: object
+                  properties:
+                    events:
+                      type: array
+                      maxItems: 100
+                      items:
+                        $ref: "#/components/schemas/Event"
+                    request_id:
+                      type: string
+                    dry_run:
+                      type: boolean
+                    test:
+                      type: boolean
+      responses:
+        "200":
+          description: Applied, or rejected per event
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestResult"
+        "400":
+          description: The body itself is malformed
+        "401":
+          description: Missing or revoked key
+        "429":
+          description: More than 60 calls in a minute for this key
+  /decisions:
+    get:
+      operationId: decisions
+      summary: Open decisions. First read stamps picked_up_at.
+      parameters:
+        - $ref: "#/components/parameters/IngestKey"
+      responses:
+        "200":
+          description: Grouped decision feeds
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  weekly_decisions:
+                    type: array
+                    items:
+                      type: object
+                  social_decisions:
+                    type: array
+                    items:
+                      type: object
+                  rvltn_decisions:
+                    type: array
+                    items:
+                      type: object
+                  outreach_decisions:
+                    type: array
+                    items:
+                      type: object
+                  decisions:
+                    type: array
+                    items:
+                      type: object
+  /bot-messages:
+    get:
+      operationId: botMessages
+      summary: Queued chat messages. Reading does not ack them.
+      parameters:
+        - $ref: "#/components/parameters/IngestKey"
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - in: query
+          name: to
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Messages still queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  messages:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        to: { type: string }
+                        text: { type: string }
+                        status: { type: string }
+                        client_msg_id: { type: string, nullable: true }
+                        created_at: { type: string, format: date-time }
+  /clients:
+    get:
+      operationId: practiceClients
+      summary: Practice client feed. Leads are not included.
+      parameters:
+        - $ref: "#/components/parameters/IngestKey"
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [active, repeat, inactive]
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 200
+      responses:
+        "200":
+          description: id, name, phone, and a derived status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  clients:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, status]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        phone: { type: string, nullable: true }
+                        status:
+                          type: string
+                          enum: [active, repeat, inactive]
+  /sms/webhook:
+    post:
+      operationId: smsWebhook
+      summary: Delivery callback from the Android SMS gateway
+      parameters:
+        - in: header
+          name: X-Signature
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-Timestamp
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Accepted, including an unknown message id
+        "401":
+          description: Signature did not match
+components:
+  parameters:
+    IngestKey:
+      in: header
+      name: X-Ingest-Key
+      required: true
+      schema:
+        type: string
+      description: A talos_ key. Authorization Bearer is accepted in its place.
+  schemas:
+    Event:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum:
+            - rvltn_text_draft_ready
+            - card_withdrawn
+            - rvltn_text_draft_withdrawn
+            - rvltn_appointment_proposed
+            - draft_ready
+            - reply_received
+            - lead_reopened
+            - lead_created
+            - lead_updated
+            - status_change
+            - email_sent
+            - social_batch_ready
+            - weekly_report
+            - decision_ack
+            - bot_message_ack
+            - trading_snapshot
+    IngestResult:
+      type: object
+      required: [accepted, duplicates, skipped, rejected, alerts, request_id]
+      properties:
+        accepted: { type: integer }
+        duplicates: { type: integer }
+        skipped: { type: integer }
+        rejected:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              type: { type: string }
+              error: { type: string }
+              id: { type: string }
+        alerts:
+          type: array
+          items:
+            type: object
+            properties:
+              index: { type: integer }
+              type: { type: string }
+              message: { type: string }
+        request_id: { type: string }

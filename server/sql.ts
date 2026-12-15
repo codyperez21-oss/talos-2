@@ -1,0 +1,21 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { migrationSql } from './migrationSql'
+
+export function loadMigrationSql(): string {
+  const candidates = [
+    fileURLToPath(new URL('./migrations/0000_marvelous_princess_powerful.sql', import.meta.url)),
+    'server/migrations/0000_marvelous_princess_powerful.sql',
+  ]
+  for (const path of candidates) {
+    if (existsSync(path)) return readFileSync(path, 'utf8')
+  }
+  return migrationSql
+}
+
+export function splitSql(sqlText: string): string[] {
+  return sqlText
+    .split(/--> statement-breakpoint/g)
+    .map((part) => part.trim())
+    .filter((part) => part.replace(/--.*$/gm, '').trim().length > 0)
+}

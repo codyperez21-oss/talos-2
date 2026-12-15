@@ -1,0 +1,124 @@
+import { and, asc, eq, inArray } from 'drizzle-orm'
+import type { Context } from 'hono'
+import { Hono } from 'hono'
+import type { Db } from '../db'
+import { sha256Hex } from '../lib'
+import type { Principal } from '../domain/access'
+import { hitLimit } from '../domain/auth'
+import { ingest } from '../domain/ingest'
+import { applySmsWebhook } from '../domain/sms'
+import { openDecisions } from '../domain/records'
+import { apiKeys, botMessages, bots, clients, packages, practiceSessions, tenants } from '../schema'
+import { getSecret } from '../domain/records'
+
+async function principal(db: Db, c: Context): Promise<Principal | 'limited' | null> {
+  const header = c.req.header('x-ingest-key') || c.req.header('authorization')?.replace(/^Bearer\s+/i, '') || ''
+  if (!header.startsWith('talos_')) return null
+  const limited = await hitLimit(db, `ingest:${sha256Hex(header).slice(0, 16)}`, 60, 60_000)
+  if (!limited.ok) return 'limited'
+  const row = (await db.select().from(apiKeys).where(eq(apiKeys.hash, sha256Hex(header))))[0]
+  if (!row || row.revokedAt) return null
+  await db.update(apiKeys).set({ lastUsedAt: new Date() }).where(eq(apiKeys.id, row.id))
+  const bot = row.botId ? (await db.select().from(bots).where(eq(bots.id, row.botId)))[0] : null
+  return {
+    keyId: row.id,
+    tenantId: row.tenantId,
+    botId: row.botId,
+    botSlug: bot?.slug ?? null,
+    scopes: row.scopes,
+    businessIds: row.businessIds,
+    coordinator: Boolean(bot?.coordinator) || row.scopes.includes('coordinator'),
+  }
+}
+
+function mountBot(app: Hono, getDb: () => Promise<Db>, paths: { ingest: string; decisions: string; messages: string; clients: string }) {
+  app.post(paths.ingest, async (c) => {
+    const db = await getDb()
+    const who = await principal(db, c)
+    if (who === 'limited') return c.json({ error: 'rate_limited' }, 429)
+    if (!who) return c.json({ error: 'unauthorized' }, 401)
+    const body = await c.req.json().catch(() => null)
+    const result = await ingest(db, who, body)
+    if ('error' in result && !('accepted' in result)) return c.json({ error: result.error }, 400)
+    return c.json(result)
+  })
+
+  app.get(paths.decisions, async (c) => {
+    const db = await getDb()
+    const who = await principal(db, c)
+    if (who === 'limited') return c.json({ error: 'rate_limited' }, 429)
+    if (!who) return c.json({ error: 'unauthorized' }, 401)
+    const rows = await openDecisions(db, who, new Date())
+    const item = (row: (typeof rows)[number]) => ({ ...row.payload, decision_id: row.id, kind: row.kind })
+    const grouped = {
+      weekly_decisions: rows.filter((row) => row.id >= 4_000_000_001 && row.id < 5_000_000_001).map(item),
+      social_decisions: rows.filter((row) => row.id >= 5_000_000_001 && row.id < 6_000_000_001).map(item),
+      rvltn_decisions: rows.filter((row) => row.id >= 6_000_000_001 && row.id < 7_000_000_001).map(item),
+      outreach_decisions: rows.filter((row) => row.id >= 7_000_000_001).map(item),
+    }
+    return c.json({ ...grouped, decisions: rows.map(item) })
+  })
+
+  app.get(paths.messages, async (c) => {
+    const db = await getDb()
+    const who = await principal(db, c)
+    if (who === 'limited') return c.json({ error: 'rate_limited' }, 429)
+    if (!who) return c.json({ error: 'unauthorized' }, 401)
+    const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 50) || 50))
+    const to = c.req.query('to')
+    const rows = await db.select().from(botMessages).where(and(eq(botMessages.tenantId, who.tenantId), eq(botMessages.status, 'queued'))).orderBy(asc(botMessages.createdAt))
+    const visible = rows.filter((row) => {
+      if (to && row.toBot !== to) return false
+      if (who.coordinator) return true
+      return who.botSlug != null && row.toBot === who.botSlug
+    }).slice(0, limit)
+    return c.json({
+      messages: visible.map((row) => ({
+        id: row.id, to: row.toBot, text: row.text, status: row.status, client_msg_id: row.clientMsgId, created_at: row.createdAt.toISOString(),
+      })),
+    })
+  })
+
+  app.get(paths.clients, async (c) => {
+    const db = await getDb()
+    const who = await principal(db, c)
+    if (who === 'limited') return c.json({ error: 'rate_limited' }, 429)
+    if (!who) return c.json({ error: 'unauthorized' }, 401)
+    const status = c.req.query('status')
+    if (status && !['active', 'repeat', 'inactive'].includes(status)) return c.json({ error: 'bad_status' }, 400)
+    const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 200) || 200))
+    const businessIds = who.coordinator ? null : who.businessIds
+    const all = await db.select().from(clients).where(eq(clients.tenantId, who.tenantId))
+    const practiceOnly = all.filter((row) => businessIds == null ? who.coordinator : businessIds.includes(row.businessId))
+    const packs = practiceOnly.length ? await db.select().from(packages).where(inArray(packages.clientId, practiceOnly.map((row) => row.id))) : []
+    const sessions = practiceOnly.length ? await db.select().from(practiceSessions).where(inArray(practiceSessions.clientId, practiceOnly.map((row) => row.id))) : []
+    const classified = practiceOnly.map((row) => {
+      const activePack = packs.some((pack) => pack.clientId === row.id && pack.renewalStatus === 'active')
+      const completed = sessions.some((session) => session.clientId === row.id && session.status === 'completed')
+      const feed = row.status !== 'active' || (!activePack && !completed) ? 'inactive' : activePack ? 'active' : 'repeat'
+      return { id: row.id, name: row.name, phone: row.phone, status: feed }
+    }).filter((row) => !status || row.status === status).sort((a, b) => a.name.localeCompare(b.name)).slice(0, limit)
+    return c.json({ clients: classified })
+  })
+}
+
+export function registerBotRoutes(app: Hono, getDb: () => Promise<Db>): void {
+  mountBot(app, getDb, { ingest: '/api/v1/ingest', decisions: '/api/v1/decisions', messages: '/api/v1/bot-messages', clients: '/api/v1/clients' })
+  mountBot(app, getDb, { ingest: '/api/v1/grok-ingest', decisions: '/api/v1/grok-decisions', messages: '/api/v1/grok-bot-messages', clients: '/api/v1/grok-rvltn-clients' })
+
+  app.post('/api/v1/sms/webhook', async (c) => {
+    const db = await getDb()
+    const raw = await c.req.text()
+    const signature = c.req.header('x-signature') ?? null
+    const timestamp = c.req.header('x-timestamp') ?? null
+    const rows = await db.select().from(tenants)
+    for (const tenant of rows) {
+      const key = await getSecret(db, tenant.id, 'sms_signing_key')
+      if (!key) continue
+      const result = await applySmsWebhook(db, tenant.id, raw, signature, timestamp, key, new Date())
+      if (result.ok) return c.json({ ok: true })
+      if (result.error !== 'bad_signature' && result.error !== 'unsigned' && result.error !== 'stale_signature') return c.json({ ok: false, error: result.error }, 400)
+    }
+    return c.json({ ok: false, error: 'unauthorized' }, 401)
+  })
+}

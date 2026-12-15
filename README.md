@@ -1,3 +1,108 @@
-# New repo
+# Talos
 
-This repo was created by a Cursor cloud agent.
+A personal command center. One queue for everything that needs a decision, one path for a client text, and a separate workspace for every business.
+
+The wordmark, the businesses, the bots, the rates, and the quiet hours are data. Nothing about a particular person or company is compiled into the client.
+
+## Stack
+
+- Vite, React, and a service worker. The site is a PWA.
+- [Hono](https://hono.dev) serves the API. The same app runs on Node locally and as a Netlify Function in production.
+- Drizzle ORM and Postgres. Production uses [Neon](https://neon.tech) through `@neondatabase/serverless` (a websocket pool, so a function can open a transaction and then disappear). Netlify DB is Neon under another name. Local development and the test suite use PGlite, so there is no database to start. Auth stays in this app.
+- SMS leaves through the open-source [SMS Gateway for Android](https://docs.sms-gate.app) by capcom6, in **cloud** mode. A function on Netlify cannot open a socket to a phone on a home network, so local mode is not the deployment path.
+
+There is no n8n.
+
+## Run it locally
+
+```bash
+npm install
+cp .env.example .env
+npm run dev
+```
+
+Open http://localhost:5173. With `DEV_LOGIN=1` the sign-in page has **Open the demo**. The seeded mailbox is `cody@example.com`. The first seed writes bot API keys to `.demo-keys` and prints them once. That file is gitignored.
+
+`npm test` covers approval-to-ledger, the hash check, quiet hours, ingest validation, workspace isolation, magic-link reuse, a wrong PIN, and rate limiting.
+
+## Deploy on Netlify
+
+1. Create a Postgres database and set `DATABASE_URL`. A Netlify DB instance is a Neon database and works as-is.
+2. Generate `TOKEN_ENCRYPTION_KEY` with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. Production refuses to store gateway secrets without it.
+3. Set `APP_URL` to the public origin, with no trailing slash. Magic links, passkeys, and the SMS webhook are built from it.
+4. Connect this repo. `netlify.toml` already sets the build (`npm run build`), the publish directory (`dist`), the functions directory, and a rewrite of `/api/*` onto the function. A scheduled function named `tick` runs every five minutes.
+5. Leave `DEV_LOGIN`, `DEV_EXPOSE_LINKS`, and `DEMO_AUTOREPLY` unset. All three are refused when `NODE_ENV` is `production`.
+
+The first request migrates the database. Sign in with a magic link (Resend) or, after the first sign-in, a passkey. Then set a device PIN from Settings. The PIN unlocks a later visit on that browser. It is not a second account password.
+
+## Environment
+
+| Name | Required | What it does |
+|---|---|---|
+| `DATABASE_URL` | Production | Neon (or any Postgres) connection string |
+| `TOKEN_ENCRYPTION_KEY` | Production | 32-byte base64 key for secrets at rest |
+| `APP_URL` | Yes | Public origin, no trailing slash |
+| `RESEND_API_KEY`, `EMAIL_FROM` | To email magic links | Without them, development can show the link on the page |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | For Web Push | `npx web-push generate-vapid-keys` |
+| `CALENDAR_WEBHOOK_URL`, `CALENDAR_WEBHOOK_SECRET` | No | Optional fan-out when an appointment is approved |
+| `DEV_LOGIN`, `DEV_EXPOSE_LINKS`, `DEMO_AUTOREPLY` | Local only | Refused in production |
+| `SEED_ON_BOOT` | Local | Loads the fake demo when the database is empty |
+| `SEED_CONFIRM` | Only to seed production | Must be `yes`, and you should not need it |
+
+SMS username, password, signing key, and the Hermes wake URL are not environment variables. They are saved from Settings, encrypted, and never sent back to the browser.
+
+## SMS gateway, on the phone
+
+Use cloud mode.
+
+1. Install SMS Gateway for Android (the capcom6 app) from its releases, F-Droid, or the Play Store. Grant it SMS permission. Leave the phone able to reach the internet.
+2. In the app, turn on the **cloud server**, not the local server. Sign in. Copy the username and password.
+3. In Talos Settings, save the SMS username and password. Check health. The line should stop saying the demo gateway is standing in.
+4. In the Android app, open Settings → Webhooks and copy the signing secret. Paste it into Talos as the webhook signing key. Talos checks `HMAC-SHA256(raw body + X-Timestamp)` against `X-Signature`, and it rejects a timestamp more than five minutes off.
+5. Set `APP_URL`, then press **Register webhooks**. That registers `sms:sent`, `sms:delivered`, `sms:failed`, and `system:ping` to `{APP_URL}/api/v1/sms/webhook`.
+6. Put your own number on the user record (the seed does this for the demo). **Send test to myself** sends one fixed sentence, `Talos gateway test. No client message was sent.` It is ledgered, it skips quiet hours, and it is not a client text.
+
+Client texts have one path. A draft is approved, the server waits out the undo window, it re-checks the SHA-256 of the exact approved bytes, it writes a ledger row as `queued`, and only then does it call the gateway. Delivery webhooks move that row through `sent` and `delivered`. A failure comes back to Today. Quiet hours are 08:00 inclusive to 21:00 exclusive in the tenant timezone. Outside that window the text waits for the next morning and nothing is handed to the phone.
+
+## How a bot connects
+
+Create a key in Settings. It is shown once and stored as a SHA-256 hash. Send it as `X-Ingest-Key` or `Authorization: Bearer`.
+
+Base URL: `{APP_URL}/api/v1`
+
+The previous paths still answer, so a bot can switch by changing host and key:
+
+- `POST /api/v1/ingest` and `POST /api/v1/grok-ingest`
+- `GET /api/v1/decisions` and `GET /api/v1/grok-decisions`
+- `GET /api/v1/bot-messages` and `GET /api/v1/grok-bot-messages`
+- `GET /api/v1/clients` and `GET /api/v1/grok-rvltn-clients`
+
+The contract, including `dry_run`, `request_id`, `rejected[]`, and `alerts[]`, is in [docs/API.md](docs/API.md) and [docs/openapi.yaml](docs/openapi.yaml).
+
+Chat with Hermes posts into the same bot-message queue. If a wake URL and secret are saved in Settings, the server POSTs `{ "event": "bot_message.created", "id", "to", "created_at" }` with `X-Talos-Signature`. The message text is not in that ping. Hermes still has to poll and ack. Until `bot_message_ack`, the message stays `queued`.
+
+## Import the old tables
+
+Export CSV or JSON yourself. Talos never asks for the old Supabase or n8n keys.
+
+```bash
+npm run import -- --file=export.json --business=rvltn
+npm run import -- --file=export.json --business=rvltn --commit
+npm run import -- --file=clients.csv --kind=clients --business=rvltn --commit
+```
+
+JSON may contain `clients`, `sessions`, `packages`, `clinics`, `leads`, and `payments`. Rows match on an external id, so running it twice updates instead of duplicating. The default is a dry run. The same import is on the Settings page, with a dry run and a commit button. Pick the workspace with `businessSlug` (`rvltn` and `replete` in the demo). A practice export and an outreach export do not land in the same workspace.
+
+## What is deliberately not here
+
+- Approving an appointment stores the session in Talos even if the optional calendar webhook fails. The address is not sent to bots. Talos is the source of truth for the booking.
+- Talos does not send outreach email. The outreach bot sends, then reports `email_sent`. A body that does not match the approved hash is stored as a failure and shown in the queue.
+- The trading page only displays a snapshot. A payload that tries to place an order is rejected. The page has no order button.
+- Until SMS credentials are saved, the gateway is an in-memory stand-in. Health says no phone is connected. A test send is ledgered and does not reach a handset.
+- Web Push does nothing until VAPID keys exist. The notification body is generic and does not include the message or a phone number.
+- There is no invite screen yet. Every row is already scoped by tenant, so a second member is a data change rather than a rewrite.
+- `DEMO_AUTOREPLY` writes a stand-in reply so chat is visible before Hermes is connected. Turn it off when the wake webhook is live.
+
+## A later Play Store build
+
+The PWA is the product. Notes for wrapping it as a Trusted Web Activity or with Capacitor are in [docs/MOBILE.md](docs/MOBILE.md).

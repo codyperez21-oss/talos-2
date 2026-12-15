@@ -1,0 +1,176 @@
+import { Hono } from 'hono'
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
+import type { Db } from '../db'
+import {
+  consumeMagicLink, destroySession, hitLimit, lockSession, loginOptions, loginPasskey, openSession,
+  registerPasskey, registrationOptions, savePin, startMagicLink, unlockWithPin, userByEmail,
+} from '../domain/auth'
+import { devLoginAllowed, exposeLinksAllowed, logInfo, sha256Hex } from '../lib'
+import { tenants, users } from '../schema'
+import { eq } from 'drizzle-orm'
+import { registerBotRoutes } from './bot'
+import { clearSessionCookie, csrfOk, currentUser, deviceId, readSessionToken, writeSessionCookie } from './context'
+import { registerUiRoutes } from './ui'
+
+export function createApp(getDb: () => Promise<Db>): Hono {
+  const app = new Hono()
+  app.onError((error, c) => {
+    logInfo('http.error', { name: error.name })
+    return c.json({ ok: false, error: 'server' }, 500)
+  })
+
+  app.get('/api/health', (c) => c.json({ ok: true, service: 'talos' }))
+
+  app.get('/api/public/brand', async (c) => {
+    const db = await getDb()
+    const tenant = (await db.select().from(tenants).limit(1))[0]
+    return c.json({
+      productName: tenant?.productName ?? 'Talos',
+      tagline: tenant?.tagline ?? '',
+      devLogin: devLoginAllowed(),
+    })
+  })
+
+  app.post('/api/auth/magic', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    const db = await getDb()
+    const body = await c.req.json().catch(() => null) as { email?: string } | null
+    const email = body?.email?.trim().toLowerCase() ?? ''
+    const limited = await hitLimit(db, `magic:${sha256Hex(email)}`, 8, 15 * 60 * 1000)
+    if (!limited.ok) return c.json({ ok: true, retryAfter: limited.retryAfter })
+    const started = email.includes('@') ? await startMagicLink(db, email) : null
+    const payload: { ok: true; devLink?: string } = { ok: true }
+    if (started && exposeLinksAllowed()) payload.devLink = `${process.env.APP_URL ?? 'http://localhost:5173'}/login#${started.token}`
+    if (started && process.env.RESEND_API_KEY && process.env.EMAIL_FROM) {
+      const link = `${process.env.APP_URL ?? ''}/login#${started.token}`
+      await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: process.env.EMAIL_FROM, to: email, subject: 'Your sign-in link', text: `Open this link to sign in. It expires in 15 minutes.\n\n${link}` }),
+      }).catch(() => undefined)
+    }
+    return c.json(payload)
+  })
+
+  app.post('/api/auth/magic/consume', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    const db = await getDb()
+    const body = await c.req.json().catch(() => null) as { token?: string } | null
+    const consumed = body?.token ? await consumeMagicLink(db, body.token, deviceId(c)) : null
+    if (!consumed) return c.json({ ok: false, error: 'expired' }, 400)
+    writeSessionCookie(c, consumed.session)
+    return c.json({ ok: true, needsPin: true })
+  })
+
+  app.post('/api/auth/dev', async (c) => {
+    if (!devLoginAllowed() || !csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    const db = await getDb()
+    const body = await c.req.json().catch(() => null) as { email?: string } | null
+    const found = body?.email
+      ? await userByEmail(db, body.email)
+      : (await db.select().from(users).limit(1))[0] ?? null
+    if (!found) return c.json({ ok: false, error: 'not_found' }, 404)
+    const token = await openSession(db, found.id, deviceId(c), 12 * 60 * 60 * 1000)
+    writeSessionCookie(c, token)
+    return c.json({ ok: true })
+  })
+
+  app.get('/api/session', async (c) => {
+    const db = await getDb()
+    const found = await currentUser(db, c)
+    if (!found) return c.json({ authenticated: false })
+    const tenant = (await db.select().from(tenants).where(eq(tenants.id, found.user.tenantId)))[0]
+    return c.json({
+      authenticated: true,
+      locked: found.locked,
+      hasPin: found.hasPin,
+      user: { displayName: found.user.displayName, email: found.user.email },
+      productName: tenant.productName,
+      tagline: tenant.tagline,
+    })
+  })
+
+  app.post('/api/auth/pin/setup', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    const db = await getDb()
+    const found = await currentUser(db, c)
+    if (!found || found.locked) return c.json({ ok: false, error: 'unauthorized' }, 401)
+    const device = deviceId(c)
+    const body = await c.req.json().catch(() => null) as { pin?: string } | null
+    if (!device) return c.json({ ok: false, error: 'device' }, 400)
+    const saved = await savePin(db, found.user.id, device, body?.pin ?? '')
+    if (!saved.ok) return c.json(saved, 400)
+    return c.json({ ok: true })
+  })
+
+  app.post('/api/auth/pin/unlock', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    const db = await getDb()
+    const found = await currentUser(db, c)
+    const token = readSessionToken(c)
+    const device = deviceId(c)
+    if (!found || !token || !device) return c.json({ ok: false, error: 'unauthorized' }, 401)
+    const limited = await hitLimit(db, `pin:${found.user.id}:${device}`, 10, 15 * 60 * 1000)
+    if (!limited.ok) return c.json({ ok: false, error: 'locked', retryAfter: limited.retryAfter }, 429)
+    const body = await c.req.json().catch(() => null) as { pin?: string } | null
+    const result = await unlockWithPin(db, found.user.id, device, body?.pin ?? '', token)
+    return c.json(result, result.ok ? 200 : 401)
+  })
+
+  app.post('/api/auth/lock', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    await lockSession(await getDb(), readSessionToken(c))
+    return c.json({ ok: true })
+  })
+
+  app.post('/api/auth/logout', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    await destroySession(await getDb(), readSessionToken(c))
+    clearSessionCookie(c)
+    return c.json({ ok: true })
+  })
+
+  app.post('/api/auth/passkey/register/options', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    const db = await getDb()
+    const found = await currentUser(db, c)
+    if (!found || found.locked) return c.json({ ok: false, error: 'unauthorized' }, 401)
+    const options = await registrationOptions(db, found.user.id, c.req.header('origin'), process.env.APP_URL)
+    if (!options) return c.json({ ok: false, error: 'origin' }, 400)
+    return c.json(options)
+  })
+
+  app.post('/api/auth/passkey/register', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    const db = await getDb()
+    const found = await currentUser(db, c)
+    if (!found || found.locked) return c.json({ ok: false, error: 'unauthorized' }, 401)
+    const body = await c.req.json().catch(() => null) as RegistrationResponseJSON | null
+    if (!body) return c.json({ ok: false, error: 'bad_body' }, 400)
+    return c.json(await registerPasskey(db, found.user.id, body, c.req.header('origin'), process.env.APP_URL))
+  })
+
+  app.post('/api/auth/passkey/login/options', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    const db = await getDb()
+    const body = await c.req.json().catch(() => null) as { email?: string } | null
+    const options = body?.email ? await loginOptions(db, body.email, c.req.header('origin'), process.env.APP_URL) : null
+    if (!options) return c.json({ ok: false, error: 'unavailable' }, 400)
+    return c.json(options)
+  })
+
+  app.post('/api/auth/passkey/login', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    const db = await getDb()
+    const body = await c.req.json().catch(() => null) as AuthenticationResponseJSON | null
+    if (!body) return c.json({ ok: false, error: 'bad_body' }, 400)
+    const logged = await loginPasskey(db, body, deviceId(c), c.req.header('origin'), process.env.APP_URL)
+    if (!logged) return c.json({ ok: false, error: 'verify' }, 401)
+    writeSessionCookie(c, logged.session)
+    return c.json({ ok: true })
+  })
+
+  registerUiRoutes(app, getDb)
+  registerBotRoutes(app, getDb)
+  return app
+}
