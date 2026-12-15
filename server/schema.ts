@@ -339,8 +339,33 @@ export const clinics = pgTable('clinics', {
   status: text('status').notNull().default('active'),
   relationshipSummary: text('relationship_summary'),
   lastTouchAt: ts('last_touch_at'),
+  shareGroupId: text('share_group_id'),
   createdAt: ts('created_at').notNull().defaultNow(),
 }, (t) => [uniqueIndex('clinics_external').on(t.tenantId, t.businessId, t.externalId)])
+
+export const revenueShareGroups = pgTable('revenue_share_groups', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').notNull(),
+  businessId: text('business_id').notNull(),
+  name: text('name').notNull(),
+  partnerLabel: text('partner_label').notNull(),
+  partnerPercent: integer('partner_percent').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+})
+
+export const revenueSnapshots = pgTable('revenue_snapshots', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').notNull(),
+  businessId: text('business_id').notNull(),
+  clinicId: text('clinic_id').notNull(),
+  source: text('source').notNull(),
+  period: text('period').notNull(),
+  grossCents: integer('gross_cents').notNull(),
+  commissionCents: integer('commission_cents').notNull(),
+  currency: text('currency').notNull().default('USD'),
+  asOf: ts('as_of').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+}, (t) => [uniqueIndex('revenue_snapshot_key').on(t.businessId, t.clinicId, t.source, t.period)])
 
 export const clinicTouchpoints = pgTable('clinic_touchpoints', {
   id: text('id').primaryKey(),

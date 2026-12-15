@@ -1,6 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm'
 import type { Db } from '../db'
-import { demoAutoreply, hmacHex, id } from '../lib'
+import { demoAutoreply, hmacHex, id, isDemoBuild } from '../lib'
 import { botMessages, bots } from '../schema'
 import { touchBot } from './access'
 import { getSecret } from './records'
@@ -27,7 +27,7 @@ export async function postChat(db: Db, input: {
   const url = await getSecret(db, input.tenantId, 'hermes_webhook_url')
   const secret = await getSecret(db, input.tenantId, 'hermes_webhook_secret')
   let webhookStatus = 'skipped'
-  if (url && secret) {
+  if (url && secret && !isDemoBuild()) {
     const body = JSON.stringify({ event: 'bot_message.created', id: messageId, to: input.to, created_at: now.toISOString() })
     try {
       const response = await (input.fetchImpl ?? fetch)(url, {

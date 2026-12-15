@@ -1,0 +1,15 @@
+# Talos API on Supabase. JWT verification stays off: the browser never sends the anon key.
+# Sessions are the app's own cookies and bearer tokens.
+project_id = "talos-2"
+
+[api]
+enabled = true
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+major_version = 15
+
+[functions.api]
+verify_jwt = false

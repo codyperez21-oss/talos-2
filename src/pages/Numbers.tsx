@@ -3,19 +3,23 @@ import { api, money } from '../lib/api'
 import { formatNum, humanLabel, useCount } from '../lib/present'
 import { Area } from '../components/Area'
 import { Mark } from '../components/Mark'
+import { SharesView, type Shares } from '../components/Shares'
 
 type Metric = { label: string; value: number; unit?: string; prev?: number; points?: { date: string; value: number }[] }
 type Card = { id: string; name: string; glyph: string; hue: number; kind: string; metrics: Metric[] }
 
 export function Numbers() {
-  const [data, setData] = useState<{ businesses: Card[] } | null>(null)
-  useEffect(() => { api<{ businesses: Card[] }>('/api/ui/numbers').then(setData) }, [])
+  const [period, setPeriod] = useState<string | null>(null)
+  const [data, setData] = useState<{ businesses: Card[]; shares: Shares | null } | null>(null)
+  const load = (next = period) => api<{ businesses: Card[]; shares: Shares | null }>(`/api/ui/numbers${next ? `?period=${encodeURIComponent(next)}` : ''}`).then(setData)
+  useEffect(() => { load() }, [])
   if (!data) return <section className="page"><p className="kicker">Numbers</p></section>
   return (
     <section className="page">
       <p className="kicker">Pulse</p>
       <h2 className="display">Numbers</h2>
       <div className="meander" />
+      {data.shares ? <SharesView shares={data.shares} onPeriod={(next) => { setPeriod(next); load(next) }} /> : null}
       <div className="numbers">
         {data.businesses.map((business) => (
           <article className="card" key={business.id}>

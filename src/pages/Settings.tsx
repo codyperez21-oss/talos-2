@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { api } from '../lib/api'
+import { resetDemo } from '../lib/demo'
 
 type SettingsData = {
   tenant: { productName: string; tagline: string; timezone: string; quietStart: number; quietEnd: number; undoMs: number }
@@ -8,6 +9,7 @@ type SettingsData = {
   keys: { id: string; label: string; prefix: string; revoked: boolean }[]
   secrets: Record<string, boolean>
   vapidPublic: string | null
+  demo?: boolean
 }
 
 export function Settings() {
@@ -21,13 +23,16 @@ export function Settings() {
   useEffect(() => { load() }, [])
   if (!data) return <section className="page"><p className="kicker">Settings</p></section>
   const practice = data.businesses.find((row) => row.kind === 'practice')
+  const demo = Boolean(data.demo)
   async function save(event: FormEvent) {
     event.preventDefault()
     const form = new FormData(event.currentTarget as HTMLFormElement)
     const secrets: Record<string, string> = {}
-    for (const name of ['sms_username', 'sms_password', 'sms_signing_key', 'hermes_webhook_url', 'hermes_webhook_secret']) {
-      const value = String(form.get(name) ?? '')
-      if (value) secrets[name] = value
+    if (!demo) {
+      for (const name of ['sms_username', 'sms_password', 'sms_signing_key', 'hermes_webhook_url', 'hermes_webhook_secret']) {
+        const value = String(form.get(name) ?? '')
+        if (value) secrets[name] = value
+      }
     }
     await api('/api/ui/settings', {
       method: 'PUT',
@@ -56,12 +61,12 @@ export function Settings() {
           <label>Session $<input className="field" name="session" type="number" defaultValue={(Number(practice?.config.session_cents ?? 0) / 100)} /></label>
           <label>minutes<input className="field" name="sessionMinutes" type="number" defaultValue={practice?.config.session_minutes ?? 60} /></label>
         </div>
-        <p className="muted">Gateway and wake secrets are write-only. A saved value is never shown again.</p>
-        <label>SMS username<input className="field" name="sms_username" placeholder={data.secrets.sms_password ? 'Password is set' : 'Not set'} autoComplete="off" /></label>
-        <label>SMS password<input className="field" name="sms_password" type="password" placeholder={data.secrets.sms_password ? 'Saved' : 'Not set'} autoComplete="new-password" /></label>
-        <label>Webhook signing key<input className="field" name="sms_signing_key" type="password" placeholder={data.secrets.sms_signing_key ? 'Saved' : 'Not set'} autoComplete="new-password" /></label>
-        <label>Hermes wake URL<input className="field" name="hermes_webhook_url" placeholder={data.secrets.hermes_webhook_url ? 'Saved' : 'Not set'} autoComplete="off" /></label>
-        <label>Hermes wake secret<input className="field" name="hermes_webhook_secret" type="password" placeholder={data.secrets.hermes_webhook_secret ? 'Saved' : 'Not set'} autoComplete="new-password" /></label>
+        <p className="muted">{demo ? 'This demo does not store gateway credentials.' : 'Gateway and wake secrets are write-only. A saved value is never shown again.'}</p>
+        <label>SMS username<input className="field" name="sms_username" placeholder={data.secrets.sms_password ? 'Password is set' : 'Not set'} autoComplete="off" disabled={demo} /></label>
+        <label>SMS password<input className="field" name="sms_password" type="password" placeholder={data.secrets.sms_password ? 'Saved' : 'Not set'} autoComplete="new-password" disabled={demo} /></label>
+        <label>Webhook signing key<input className="field" name="sms_signing_key" type="password" placeholder={data.secrets.sms_signing_key ? 'Saved' : 'Not set'} autoComplete="new-password" disabled={demo} /></label>
+        <label>Hermes wake URL<input className="field" name="hermes_webhook_url" placeholder={data.secrets.hermes_webhook_url ? 'Saved' : 'Not set'} autoComplete="off" disabled={demo} /></label>
+        <label>Hermes wake secret<input className="field" name="hermes_webhook_secret" type="password" placeholder={data.secrets.hermes_webhook_secret ? 'Saved' : 'Not set'} autoComplete="new-password" disabled={demo} /></label>
         <button className="solid" type="submit">Save</button>
       </form>
       <div className="meander" />
@@ -79,7 +84,7 @@ export function Settings() {
         ))}
       </div>
       <div className="row">
-        {data.bots.map((bot) => (
+        {demo ? <p className="muted">New keys stay off in the demo. The seeded bots already have keys inside this browser.</p> : data.bots.map((bot) => (
           <button key={bot.id} className="quiet" onClick={() => api<{ token: string }>('/api/ui/keys', { method: 'POST', body: JSON.stringify({ botId: bot.id, label: bot.name }) }).then((minted) => { setToken(minted.token); load() })}>New {bot.name} key</button>
         ))}
       </div>
@@ -97,7 +102,8 @@ export function Settings() {
         <button className="solid" onClick={() => runImport(false)}>Commit</button>
       </div>
       {importResult ? <pre>{importResult}</pre> : null}
-      {data.vapidPublic ? <button className="quiet" onClick={() => subscribe(data.vapidPublic!)}>Enable notifications</button> : <p className="muted">Notifications switch on once VAPID keys are set.</p>}
+      {demo ? <p className="muted">Notifications stay off in the demo.</p> : data.vapidPublic ? <button className="quiet" onClick={() => subscribe(data.vapidPublic!)}>Enable notifications</button> : <p className="muted">Notifications switch on once VAPID keys are set.</p>}
+      {demo ? <button className="quiet" type="button" onClick={() => resetDemo()}>Reset demo</button> : null}
     </section>
   )
   async function runImport(dryRun: boolean) {

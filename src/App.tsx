@@ -27,6 +27,7 @@ type Session = {
   user?: { displayName: string; email: string }
   productName?: string
   tagline?: string
+  demo?: boolean
 }
 
 export function App() {
@@ -43,7 +44,7 @@ export function App() {
   return (
     <>
     <Sky />
-    <Shell productName={session.productName ?? 'Talos'} tagline={session.tagline ?? ''} onLock={() => api('/api/auth/lock', { method: 'POST' }).then(refresh)}>
+    <Shell productName={session.productName ?? 'Talos'} tagline={session.tagline ?? ''} demo={session.demo} onLock={() => api('/api/auth/lock', { method: 'POST' }).then(refresh)}>
       <Routes>
         <Route path="/" element={<Today name={session.user?.displayName ?? ''} />} />
         <Route path="/login" element={<Navigate to="/" replace />} />

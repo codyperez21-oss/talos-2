@@ -367,3 +367,29 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid rgba(240, 
   .constellation path { stroke-dashoffset: 0; }
   .card:hover { transform: none; }
 }
+
+.chip.demo {
+  color: #1a1408;
+  background: #f0d7a8;
+  border-color: #f0d7a8;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.demo-ribbon {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border: 1px solid rgba(240, 215, 168, 0.45);
+  border-radius: 14px;
+  background: rgba(240, 215, 168, 0.08);
+}
+.demo-ribbon p { margin: 0; }
+.share-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
+.share-grid article { border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.share-board { margin: 16px 0; }
+

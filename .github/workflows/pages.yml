@@ -1,0 +1,53 @@
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the site
+        id: build
+        env:
+          PAGES_MODE: ${{ vars.PAGES_MODE }}
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+          PAGES_BASE: /talos-2/
+          DEMO_BASE: /talos-2/
+        run: |
+          if [ "$PAGES_MODE" = "live" ]; then
+            if [ -z "$VITE_API_URL" ]; then
+              echo "Set the VITE_API_URL repository variable to the Supabase function URL before PAGES_MODE=live."
+              exit 1
+            fi
+            npm run build:pages
+            echo "dir=dist-pages" >> "$GITHUB_OUTPUT"
+          else
+            npm run build:demo
+            echo "dir=dist-demo" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ steps.build.outputs.dir }}
+      - id: deploy
+        uses: actions/deploy-pages@v4

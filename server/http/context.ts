@@ -4,26 +4,61 @@ import type { Db } from '../db'
 import { sessionFromToken } from '../domain/auth'
 import { createHttpGateway, MemoryGateway, type SmsGateway } from '../domain/gateway'
 import { getSecret } from '../domain/records'
+import { isDemoBuild } from '../lib'
 
 export const SESSION_COOKIE = 'talos_session'
 
+function crossSite(): boolean {
+  return process.env.CROSS_SITE_COOKIES === '1'
+}
+
 export function readSessionToken(c: Context): string | undefined {
-  return getCookie(c, SESSION_COOKIE)
+  const cookie = getCookie(c, SESSION_COOKIE)
+  if (cookie) return cookie
+  const header = c.req.header('authorization')?.replace(/^Bearer\s+/i, '').trim() ?? ''
+  if (!header || header.startsWith('talos_')) return undefined
+  return header
+}
+
+function exposeDemoSession(c: Context, token: string): void {
+  // Browsers hide Set-Cookie on a Response built in page script. The demo
+  // fetch adapter copies this header into its cookie jar.
+  if (isDemoBuild()) c.header('x-talos-session', token)
 }
 
 export function writeSessionCookie(c: Context, token: string): void {
-  const secure = (process.env.APP_URL ?? '').startsWith('https://')
-  setCookie(c, SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: 'Lax',
-    path: '/',
-    secure,
-    maxAge: 30 * 24 * 60 * 60,
-  })
+  if (crossSite()) {
+    setCookie(c, SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'None',
+      path: '/',
+      secure: true,
+      partitioned: true,
+      maxAge: 30 * 24 * 60 * 60,
+    })
+  } else {
+    const secure = (process.env.APP_URL ?? '').startsWith('https://')
+    setCookie(c, SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      path: '/',
+      secure,
+      maxAge: 30 * 24 * 60 * 60,
+    })
+  }
+  exposeDemoSession(c, token)
 }
 
 export function clearSessionCookie(c: Context): void {
-  deleteCookie(c, SESSION_COOKIE, { path: '/' })
+  if (crossSite()) deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true, partitioned: true })
+  else deleteCookie(c, SESSION_COOKIE, { path: '/' })
+  exposeDemoSession(c, '')
+}
+
+export function authPayload(token: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const body: Record<string, unknown> = { ok: true, ...extra }
+  if (crossSite()) body.token = token
+  return body
 }
 
 export function deviceId(c: Context): string | null {
@@ -41,6 +76,7 @@ export async function currentUser(db: Db, c: Context) {
 }
 
 export async function gatewayFor(db: Db, tenantId: string): Promise<SmsGateway> {
+  if (isDemoBuild()) return new MemoryGateway()
   const username = await getSecret(db, tenantId, 'sms_username')
   const password = await getSecret(db, tenantId, 'sms_password')
   if (!username || !password) return new MemoryGateway()

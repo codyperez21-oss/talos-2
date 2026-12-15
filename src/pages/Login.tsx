@@ -3,13 +3,15 @@ import { api } from '../lib/api'
 import { Sigil } from '../components/Sigil'
 
 export function Login({ locked, hasPin, onIn }: { locked: boolean; hasPin: boolean; onIn: () => void }) {
-  const [brand, setBrand] = useState({ productName: 'Talos', tagline: '', devLogin: false })
+  const [brand, setBrand] = useState({ productName: 'Talos', tagline: '', devLogin: false, demo: false })
   const [email, setEmail] = useState('')
   const [pin, setPin] = useState('')
   const [note, setNote] = useState('')
   const [link, setLink] = useState('')
   useEffect(() => {
-    api<{ productName: string; tagline: string; devLogin: boolean }>('/api/public/brand').then(setBrand).catch(() => undefined)
+    api<{ productName: string; tagline: string; devLogin: boolean; demo?: boolean }>('/api/public/brand').then((next) => {
+      setBrand({ productName: next.productName, tagline: next.tagline, devLogin: next.devLogin, demo: Boolean(next.demo) })
+    }).catch(() => undefined)
     const token = location.hash.replace('#', '')
     if (token.length > 20) {
       api('/api/auth/magic/consume', { method: 'POST', body: JSON.stringify({ token }) }).then(() => {
@@ -39,6 +41,7 @@ export function Login({ locked, hasPin, onIn }: { locked: boolean; hasPin: boole
         <section className="login-hero">
           <Sigil size={220} constellation title={brand.productName} />
           <p className="kicker">{brand.tagline || 'A command center'}</p>
+          {brand.demo ? <p className="chip demo">Demo</p> : null}
           <h2 className="gold-text">{brand.productName}</h2>
         </section>
         <section className="card login-panel">

@@ -8,6 +8,7 @@ import {
   quotes, tenants, tradingSnapshots, users, watchBriefs, watchItems, weeklyReports,
 } from '../schema'
 import { loadQueue } from './queue'
+import { revenueBoard } from './revenue'
 import { secretIsSet } from './records'
 
 export async function todayPayload(db: Db, userId: string, tenantId: string, now = new Date()) {
@@ -125,7 +126,7 @@ export async function weeklyPayload(db: Db, tenantId: string, week: string | nul
   return { weekOf, weeks, deadlinePassed: passed, deadlineLabel: deadline.toFormat('ccc h:mm a'), reports: cards }
 }
 
-export async function numbersPayload(db: Db, tenantId: string) {
+export async function numbersPayload(db: Db, tenantId: string, now = new Date(), period?: string | null) {
   const bizRows = await db.select().from(businesses).where(eq(businesses.tenantId, tenantId))
   const reports = await db.select().from(weeklyReports).where(eq(weeklyReports.tenantId, tenantId))
   const cards = []
@@ -156,7 +157,9 @@ export async function numbersPayload(db: Db, tenantId: string) {
     if (!metrics.length && (biz.kind === 'trading' || biz.kind === 'venture')) continue
     cards.push({ id: biz.id, slug: biz.slug, name: biz.name, glyph: biz.glyph, hue: biz.hue, kind: biz.kind, metrics })
   }
-  return { businesses: cards }
+  const outreach = bizRows.filter((biz) => biz.kind === 'outreach').sort((a, b) => a.sortOrder - b.sortOrder)[0]
+  const shares = outreach ? (await revenueBoard(db, tenantId, outreach.id, now, period)).shares : null
+  return { businesses: cards, shares }
 }
 
 export async function tradingPayload(db: Db, tenantId: string, now = new Date()) {
@@ -203,10 +206,11 @@ export async function botCards(db: Db, tenantId: string, now = new Date()) {
   })
 }
 
-export async function clinicBoard(db: Db, tenantId: string, businessId: string, now = new Date()) {
+export async function clinicBoard(db: Db, tenantId: string, businessId: string, now = new Date(), period?: string | null) {
   const rows = await db.select().from(clinics).where(and(eq(clinics.tenantId, tenantId), eq(clinics.businessId, businessId)))
   const touches = await db.select().from(clinicTouchpoints).where(eq(clinicTouchpoints.tenantId, tenantId))
   const orders = await db.select().from(commissionOrders).where(eq(commissionOrders.businessId, businessId))
+  const revenue = await revenueBoard(db, tenantId, businessId, now, period)
   const year = String(now.getFullYear())
   const ytd = orders.filter((row) => (row.orderDate ?? '').startsWith(year))
   return {
@@ -214,7 +218,15 @@ export async function clinicBoard(db: Db, tenantId: string, businessId: string, 
       const history = touches.filter((row) => row.clinicId === clinic.id).sort((a, b) => b.happenedOn.localeCompare(a.happenedOn))
       const last = clinic.lastTouchAt
       const age = last ? Math.floor((now.getTime() - last.getTime()) / 86400000) : null
-      return { ...clinic, lastTouchAt: iso(last), ageDays: age, overdue: age != null && age >= clinic.cadenceDays, touchpoints: history.slice(0, 8), lastTouch: history[0]?.happenedOn ?? null }
+      return {
+        ...clinic,
+        lastTouchAt: iso(last),
+        ageDays: age,
+        overdue: age != null && age >= clinic.cadenceDays,
+        touchpoints: history.slice(0, 8),
+        lastTouch: history[0]?.happenedOn ?? null,
+        revenue: revenue.byClinic.get(clinic.id) ?? null,
+      }
     }).sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active')),
     commissions: {
       earned: ytd.reduce((sum, row) => sum + row.earnedCents, 0),
@@ -222,6 +234,7 @@ export async function clinicBoard(db: Db, tenantId: string, businessId: string, 
       pending: ytd.reduce((sum, row) => sum + row.pendingCents, 0),
       orders: ytd.length,
     },
+    shares: revenue.shares,
   }
 }
 

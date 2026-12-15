@@ -2,12 +2,13 @@ import { and, asc, desc, eq, gte, lte } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import type { Db } from '../db'
-import { containsContact, id, mintApiKey, sha256Hex, toE164 } from '../lib'
+import { containsContact, id, isDemoBuild, mintApiKey, sha256Hex, toE164 } from '../lib'
 import { decide, undoApproval } from '../domain/approvals'
 import { listChat, postChat } from '../domain/chat'
 import { importWorkspace, type ImportPayload } from '../domain/import-data'
 import { loadQueue } from '../domain/queue'
 import { botCards, clientDetail, clientList, clinicBoard, nidoPayload, numbersPayload, todayPayload, tradingPayload, watchPayload, weeklyPayload } from '../domain/read'
+import { outreachBusiness } from '../domain/revenue'
 import { audit, putSecret, secretIsSet } from '../domain/records'
 import { reopenLead } from '../domain/ingest-outreach'
 import { releaseDue, sendOperatorTest } from '../domain/sms'
@@ -97,7 +98,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
       items: Array.isArray(body.items) ? body.items as { item_no: number; decision: string; text?: string | null }[] : null,
     })
     if (!result.ok) return c.json(result, result.error === 'not_found' ? 404 : 409)
-    if (result.calendar && process.env.CALENDAR_WEBHOOK_URL) {
+    if (result.calendar && process.env.CALENDAR_WEBHOOK_URL && !isDemoBuild()) {
       try {
         const response = await fetch(process.env.CALENDAR_WEBHOOK_URL, {
           method: 'POST',
@@ -332,9 +333,9 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const db = await getDb()
     const who = await actor(db, c)
     if (isResponse(who)) return who
-    const business = (await db.select().from(businesses).where(and(eq(businesses.tenantId, who.user.tenantId), eq(businesses.kind, 'outreach'))))[0]
-    if (!business) return c.json({ clinics: [], commissions: null })
-    return c.json({ business: { id: business.id, name: business.name }, ...(await clinicBoard(db, who.user.tenantId, business.id)) })
+    const business = await outreachBusiness(db, who.user.tenantId)
+    if (!business) return c.json({ clinics: [], commissions: null, shares: null })
+    return c.json({ business: { id: business.id, name: business.name }, ...(await clinicBoard(db, who.user.tenantId, business.id, new Date(), c.req.query('period'))) })
   })
 
   app.post('/api/ui/clinics/:id/touch', async (c) => {
@@ -361,7 +362,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const db = await getDb()
     const who = await actor(db, c)
     if (isResponse(who)) return who
-    return c.json(await numbersPayload(db, who.user.tenantId))
+    return c.json(await numbersPayload(db, who.user.tenantId, new Date(), c.req.query('period')))
   })
   app.get('/api/ui/trading', async (c) => {
     const db = await getDb()
@@ -439,6 +440,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
         hermes_webhook_secret: await secretIsSet(db, tenant.id, 'hermes_webhook_secret'),
       },
       vapidPublic: process.env.VAPID_PUBLIC_KEY ?? null,
+      demo: isDemoBuild(),
     })
   })
 
@@ -447,6 +449,8 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const who = await actor(db, c)
     if (isResponse(who)) return who
     const body = await c.req.json().catch(() => null) as { tenant?: Record<string, unknown>; secrets?: Record<string, string>; businesses?: { id: string; config?: Record<string, unknown>; name?: string; epithet?: string; deityName?: string; glyph?: string; hue?: number }[] } | null
+    const secretWrite = Object.values(body?.secrets ?? {}).some((value) => typeof value === 'string' && value.trim())
+    if (isDemoBuild() && secretWrite) return c.json({ ok: false, error: 'demo_readonly' }, 403)
     if (body?.tenant) {
       const patch: Partial<typeof tenants.$inferInsert> = {}
       if (typeof body.tenant.productName === 'string') patch.productName = body.tenant.productName.slice(0, 40)
@@ -479,6 +483,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const db = await getDb()
     const who = await actor(db, c)
     if (isResponse(who)) return who
+    if (isDemoBuild()) return c.json({ ok: false, error: 'demo_readonly' }, 403)
     const body = await c.req.json().catch(() => null) as { label?: string; botId?: string; scopes?: string[] } | null
     const minted = mintApiKey()
     const keyId = id()
@@ -495,6 +500,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const db = await getDb()
     const who = await actor(db, c)
     if (isResponse(who)) return who
+    if (isDemoBuild()) return c.json({ ok: false, error: 'demo_readonly' }, 403)
     await db.update(apiKeys).set({ revokedAt: new Date() }).where(and(eq(apiKeys.id, c.req.param('id')), eq(apiKeys.tenantId, who.user.tenantId)))
     return c.json({ ok: true })
   })
@@ -514,9 +520,9 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const who = await actor(db, c)
     if (isResponse(who)) return who
     const gateway = await gatewayFor(db, who.user.tenantId)
-    const appUrl = process.env.APP_URL
-    if (!appUrl || !gateway.registerWebhooks) return c.json({ ok: false, error: 'gateway_not_configured' }, 400)
-    const result = await gateway.registerWebhooks(`${appUrl.replace(/\/$/, '')}/api/v1/sms/webhook`)
+    const apiBase = (process.env.API_PUBLIC_URL || process.env.APP_URL || '').replace(/\/$/, '')
+    if (!apiBase || !gateway.registerWebhooks) return c.json({ ok: false, error: 'gateway_not_configured' }, 400)
+    const result = await gateway.registerWebhooks(`${apiBase}/api/v1/sms/webhook`)
     await audit(db, { tenantId: who.user.tenantId, actorType: 'user', actorId: who.user.id, action: 'sms.webhooks', entityType: 'tenant', entityId: who.user.tenantId, meta: { registered: result.registered.length } })
     return c.json({ ok: true, registered: result.registered })
   })
@@ -553,6 +559,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const db = await getDb()
     const who = await actor(db, c)
     if (isResponse(who)) return who
+    if (isDemoBuild()) return c.json({ ok: false, error: 'demo_readonly' }, 403)
     const body = await c.req.json().catch(() => null) as { endpoint?: string; keys?: { p256dh?: string; auth?: string } } | null
     if (!body?.endpoint || !body.keys?.p256dh || !body.keys.auth) return c.json({ ok: false, error: 'bad_body' }, 400)
     await db.insert(pushSubscriptions).values({

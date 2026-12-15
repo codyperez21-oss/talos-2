@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import * as schema from './schema'
 import type { PgliteDatabase } from 'drizzle-orm/pglite'
+import { revenueMigrationSql } from './migrationRevenue'
 import { loadMigrationSql, splitSql } from './sql'
 
 export type Db = PgliteDatabase<typeof schema>
@@ -53,18 +54,27 @@ export async function openFile(dataDir: string): Promise<Database> {
   return wrap(drizzle(client, { schema }), client as unknown as QueryClient)
 }
 
-export async function openNeon(connectionString: string): Promise<Database> {
-  const ws = await import('ws')
-  const { neonConfig, Pool } = await import('@neondatabase/serverless')
-  const { drizzle } = await import('drizzle-orm/neon-serverless')
-  neonConfig.webSocketConstructor = ws.default
-  const pool = new Pool({ connectionString, max: 1 })
-  const db = drizzle(pool, { schema }) as unknown as Db
-  return wrap(db, pool as unknown as QueryClient)
+export async function openIndexed(dataDir = 'idb://talos-demo'): Promise<Database & { sync: () => Promise<void> }> {
+  const { PGlite } = await import('@electric-sql/pglite')
+  const { drizzle } = await import('drizzle-orm/pglite')
+  const client = new PGlite(dataDir)
+  await client.waitReady
+  const database = wrap(drizzle(client, { schema }), client as unknown as QueryClient)
+  const syncing = client as { syncToFs?: () => Promise<void> }
+  return Object.assign(database, { sync: () => syncing.syncToFs?.() ?? Promise.resolve() })
 }
 
 export async function openDatabase(): Promise<Database> {
-  if (process.env.DATABASE_URL) return openNeon(process.env.DATABASE_URL)
+  if (process.env.DATABASE_URL) {
+    const neon = process.env.DATABASE_DRIVER === 'neon'
+    const specifier = neon ? './neon.ts' : './postgres.ts'
+    const mod = await import(/* @vite-ignore */ specifier) as {
+      openNeon?: (url: string) => Promise<Database>
+      openPostgres?: (url: string) => Database
+    }
+    if (neon) return mod.openNeon!(process.env.DATABASE_URL)
+    return mod.openPostgres!(process.env.DATABASE_URL)
+  }
   if (process.env.NETLIFY || process.env.NODE_ENV === 'production') {
     throw new Error('DATABASE_URL is required')
   }
@@ -78,18 +88,25 @@ export function getDatabase(): Promise<Database> {
   return singleton
 }
 
+const MIGRATIONS = [
+  { version: '0001', load: () => loadMigrationSql() },
+  { version: '0002', load: () => revenueMigrationSql },
+] as const
+
 export async function migrate(database: Database): Promise<void> {
   await database.exec('create table if not exists schema_migrations (version text primary key)')
-  const applied = await database.query<{ version: string }>("select version from schema_migrations where version = '0001'")
-  if (applied.length) return
-  const statements = splitSql(loadMigrationSql())
-  await database.exec('begin')
-  try {
-    for (const statement of statements) await database.exec(statement)
-    await database.exec("insert into schema_migrations (version) values ('0001')")
-    await database.exec('commit')
-  } catch (error) {
-    await database.exec('rollback')
-    throw error
+  for (const step of MIGRATIONS) {
+    const applied = await database.query<{ version: string }>(`select version from schema_migrations where version = '${step.version}'`)
+    if (applied.length) continue
+    const statements = splitSql(step.load())
+    await database.exec('begin')
+    try {
+      for (const statement of statements) await database.exec(statement)
+      await database.exec(`insert into schema_migrations (version) values ('${step.version}')`)
+      await database.exec('commit')
+    } catch (error) {
+      await database.exec('rollback')
+      throw error
+    }
   }
 }

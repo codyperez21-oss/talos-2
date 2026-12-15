@@ -12,5 +12,5 @@
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["server", "scripts", "tests", "shared"]
+  "include": ["server", "scripts", "tests", "shared", "supabase/functions"]
 }

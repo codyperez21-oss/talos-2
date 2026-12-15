@@ -1,15 +1,17 @@
 import { Hono } from 'hono'
+import { timingSafeEqual } from 'node:crypto'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
 import type { Db } from '../db'
 import {
   consumeMagicLink, destroySession, hitLimit, lockSession, loginOptions, loginPasskey, openSession,
   registerPasskey, registrationOptions, savePin, startMagicLink, unlockWithPin, userByEmail,
 } from '../domain/auth'
-import { devLoginAllowed, exposeLinksAllowed, logInfo, sha256Hex } from '../lib'
+import { demoSignInAllowed, exposeLinksAllowed, isDemoBuild, logInfo, sha256Hex } from '../lib'
+import { runTick } from '../domain/tick'
 import { tenants, users } from '../schema'
 import { eq } from 'drizzle-orm'
 import { registerBotRoutes } from './bot'
-import { clearSessionCookie, csrfOk, currentUser, deviceId, readSessionToken, writeSessionCookie } from './context'
+import { authPayload, clearSessionCookie, csrfOk, currentUser, deviceId, gatewayFor, readSessionToken, writeSessionCookie } from './context'
 import { registerUiRoutes } from './ui'
 
 export function createApp(getDb: () => Promise<Db>): Hono {
@@ -27,7 +29,8 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     return c.json({
       productName: tenant?.productName ?? 'Talos',
       tagline: tenant?.tagline ?? '',
-      devLogin: devLoginAllowed(),
+      devLogin: demoSignInAllowed(),
+      demo: isDemoBuild(),
     })
   })
 
@@ -41,7 +44,7 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     const started = email.includes('@') ? await startMagicLink(db, email) : null
     const payload: { ok: true; devLink?: string } = { ok: true }
     if (started && exposeLinksAllowed()) payload.devLink = `${process.env.APP_URL ?? 'http://localhost:5173'}/login#${started.token}`
-    if (started && process.env.RESEND_API_KEY && process.env.EMAIL_FROM) {
+    if (started && !isDemoBuild() && process.env.RESEND_API_KEY && process.env.EMAIL_FROM) {
       const link = `${process.env.APP_URL ?? ''}/login#${started.token}`
       await fetch('https://api.resend.com/emails', {
         method: 'POST',
@@ -59,11 +62,11 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     const consumed = body?.token ? await consumeMagicLink(db, body.token, deviceId(c)) : null
     if (!consumed) return c.json({ ok: false, error: 'expired' }, 400)
     writeSessionCookie(c, consumed.session)
-    return c.json({ ok: true, needsPin: true })
+    return c.json(authPayload(consumed.session, { needsPin: true }))
   })
 
   app.post('/api/auth/dev', async (c) => {
-    if (!devLoginAllowed() || !csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    if (!demoSignInAllowed() || !csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
     const db = await getDb()
     const body = await c.req.json().catch(() => null) as { email?: string } | null
     const found = body?.email
@@ -72,7 +75,7 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     if (!found) return c.json({ ok: false, error: 'not_found' }, 404)
     const token = await openSession(db, found.id, deviceId(c), 12 * 60 * 60 * 1000)
     writeSessionCookie(c, token)
-    return c.json({ ok: true })
+    return c.json(authPayload(token))
   })
 
   app.get('/api/session', async (c) => {
@@ -87,6 +90,7 @@ export function createApp(getDb: () => Promise<Db>): Hono {
       user: { displayName: found.user.displayName, email: found.user.email },
       productName: tenant.productName,
       tagline: tenant.tagline,
+      demo: isDemoBuild(),
     })
   })
 
@@ -167,10 +171,26 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     const logged = await loginPasskey(db, body, deviceId(c), c.req.header('origin'), process.env.APP_URL)
     if (!logged) return c.json({ ok: false, error: 'verify' }, 401)
     writeSessionCookie(c, logged.session)
-    return c.json({ ok: true })
+    return c.json(authPayload(logged.session))
+  })
+
+  app.post('/api/internal/tick', async (c) => {
+    if (!tickAuthorized(c.req.header('x-talos-tick'))) return c.json({ ok: false, error: 'unauthorized' }, 401)
+    const db = await getDb()
+    const rows = await db.select().from(tenants)
+    for (const tenant of rows) await runTick(db, await gatewayFor(db, tenant.id))
+    return c.json({ ok: true, tenants: rows.length })
   })
 
   registerUiRoutes(app, getDb)
   registerBotRoutes(app, getDb)
   return app
+}
+
+function tickAuthorized(header: string | undefined): boolean {
+  const expected = process.env.TICK_SECRET ?? ''
+  if (!expected || !header) return false
+  const left = Buffer.from(sha256Hex(header))
+  const right = Buffer.from(sha256Hex(expected))
+  return timingSafeEqual(left, right)
 }

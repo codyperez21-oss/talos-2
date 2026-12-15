@@ -211,6 +211,7 @@ components:
             - decision_ack
             - bot_message_ack
             - trading_snapshot
+            - revenue_snapshot
     IngestResult:
       type: object
       required: [accepted, duplicates, skipped, rejected, alerts, request_id]

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
+import { resetDemo } from '../lib/demo'
 import { Sigil } from './Sigil'
 
 const LINKS = [
@@ -20,7 +21,7 @@ const LINKS = [
   ['/settings', 'Settings'],
 ] as const
 
-export function Shell({ productName, tagline, onLock, children }: { productName: string; tagline: string; onLock: () => void; children: React.ReactNode }) {
+export function Shell({ productName, tagline, onLock, children, demo }: { productName: string; tagline: string; onLock: () => void; children: React.ReactNode; demo?: boolean }) {
   const [badge, setBadge] = useState(0)
   const [open, setOpen] = useState(false)
   const [more, setMore] = useState(false)
@@ -69,7 +70,16 @@ export function Shell({ productName, tagline, onLock, children }: { productName:
           <button className="quiet" onClick={onLock}>Lock</button>
         </div>
       </aside>
-      <main className="main" id="content">{children}</main>
+      <main className="main" id="content">
+        {demo ? (
+          <div className="demo-ribbon">
+            <span className="chip demo">Demo</span>
+            <p>This browser is the whole house. Nothing here calls a phone, a mailbox, or a bank.</p>
+            <button className="quiet" type="button" onClick={() => resetDemo()}>Reset demo</button>
+          </div>
+        ) : null}
+        {children}
+      </main>
       <nav className="nav-bottom" aria-label="Mobile">
         <NavLink to="/" end><TabIcon kind="today" /><span>Today</span></NavLink>
         <NavLink to="/approvals"><span className="tab-icon"><TabIcon kind="approvals" />{badge > 0 ? <span className="badge">{badge}</span> : null}</span><span>Approvals</span></NavLink>

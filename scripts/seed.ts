@@ -3,19 +3,19 @@ import { writeFileSync } from 'node:fs'
 import { DateTime } from 'luxon'
 import type { Db } from '../server/db'
 import { getDatabase, migrate } from '../server/db'
-import { id, isProd, mintApiKey, sha256Hex } from '../server/lib'
+import { id, isDemoBuild, isProd, mintApiKey, sha256Hex } from '../server/lib'
 import {
   actionItems, apiKeys, appointmentProposals, blockedAddresses, botMessages, bots, briefs, businesses,
   clientNotes, clients, clinicTouchpoints, clinics, commissionOrders, draftRecipients, gatewayStatus,
   leads, nidoItems, nidoLog, packages, payments, practiceSessions, quotes, smsLedger, socialBatches,
   socialItems, tenants, textDrafts, tradingSnapshots, users, watchBriefs, watchItems, weeklyReports,
-  outreachBatches, outreachDrafts,
+  outreachBatches, outreachDrafts, revenueShareGroups, revenueSnapshots,
 } from '../server/schema'
 
 const EMAIL = 'cody@example.com'
 
 export async function seed(db: Db): Promise<{ created: boolean }> {
-  if (isProd() && process.env.SEED_CONFIRM !== 'yes') {
+  if (isProd() && !isDemoBuild() && process.env.SEED_CONFIRM !== 'yes') {
     throw new Error('Refusing to seed a production database without SEED_CONFIRM=yes')
   }
   const existing = (await db.select().from(users).where(eq(users.email, EMAIL)))[0]
@@ -78,8 +78,10 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
     })
     lines.push(`${bot.slug} ${minted.token}`)
   }
-  writeFileSync('.demo-keys', `${lines.join('\n')}\n`)
-  console.log(lines.join('\n'))
+  if (!isDemoBuild()) {
+    writeFileSync('.demo-keys', `${lines.join('\n')}\n`)
+    console.log(lines.join('\n'))
+  }
 
   const lena = id()
   const chris = id()
@@ -159,12 +161,33 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
 
   const clinicA = id()
   const clinicB = id()
+  const clinicC = id()
+  const coast = id()
+  const inland = id()
+  await db.insert(revenueShareGroups).values([
+    { id: coast, tenantId, businessId: outreachId, name: 'Coast', partnerLabel: 'Harbor Partners', partnerPercent: 30 },
+    { id: inland, tenantId, businessId: outreachId, name: 'Inland', partnerLabel: 'West Share', partnerPercent: 40 },
+  ])
   await db.insert(clinics).values([
-    { id: clinicA, tenantId, businessId: outreachId, externalId: 'demo-clinic-lumen', name: 'Lumen Physical', contactName: 'Dr. I. Santos', address: 'Savannah', cadenceDays: 14, status: 'active', relationshipSummary: 'Sends a steady few people each month.', lastTouchAt: now.minus({ days: 4 }).toJSDate() },
-    { id: clinicB, tenantId, businessId: outreachId, externalId: 'demo-clinic-west', name: 'West End Clinic', contactName: 'Front desk', address: 'Augusta', cadenceDays: 14, status: 'active', relationshipSummary: 'Went quiet after the summer.', lastTouchAt: now.minus({ days: 40 }).toJSDate() },
+    { id: clinicA, tenantId, businessId: outreachId, externalId: 'demo-clinic-lumen', name: 'Lumen Physical', contactName: 'Dr. I. Santos', address: 'Savannah', cadenceDays: 14, status: 'active', relationshipSummary: 'Sends a steady few people each month.', lastTouchAt: now.minus({ days: 4 }).toJSDate(), shareGroupId: coast },
+    { id: clinicB, tenantId, businessId: outreachId, externalId: 'demo-clinic-west', name: 'West End Clinic', contactName: 'Front desk', address: 'Augusta', cadenceDays: 14, status: 'active', relationshipSummary: 'Went quiet after the summer.', lastTouchAt: now.minus({ days: 40 }).toJSDate(), shareGroupId: inland },
+    { id: clinicC, tenantId, businessId: outreachId, externalId: 'demo-clinic-ridge', name: 'Ridge Therapy', contactName: 'Desk', address: 'Macon', cadenceDays: 21, status: 'active', relationshipSummary: 'A small clinic with no partner on the commission.', lastTouchAt: now.minus({ days: 9 }).toJSDate() },
   ])
   await db.insert(clinicTouchpoints).values({ id: id(), tenantId, clinicId: clinicA, happenedOn: now.minus({ days: 4 }).toISODate() ?? '2026-12-11', notes: 'Dropped off cards. They asked for the evening sheet.', source: 'manual' })
   await db.insert(commissionOrders).values({ id: id(), tenantId, businessId: outreachId, clinicId: clinicA, orderNumber: 'DEMO-1008', customer: 'Walk-in referral', orderDate: now.toISODate(), commissionStatus: 'pending', orderStatus: 'paid', orderTotalCents: 18000, earnedCents: 2700, paidCents: 0, pendingCents: 2700 })
+  const month = now.toFormat('yyyy-MM')
+  const prevMonth = now.minus({ months: 1 }).toFormat('yyyy-MM')
+  const snapshot = (clinicId: string, source: string, period: string, gross: number, commission: number, asOf: Date) => ({
+    id: id(), tenantId, businessId: outreachId, clinicId, source, period, grossCents: gross * 100, commissionCents: commission * 100, currency: 'USD', asOf,
+  })
+  await db.insert(revenueSnapshots).values([
+    snapshot(clinicA, 'everest', month, 12000, 1800, now.minus({ days: 1 }).toJSDate()),
+    snapshot(clinicA, 'path', month, 4000, 600, now.minus({ days: 1 }).toJSDate()),
+    snapshot(clinicA, 'everest', prevMonth, 9000, 1350, now.minus({ months: 1 }).toJSDate()),
+    snapshot(clinicB, 'everest', month, 6000, 900, now.minus({ hours: 12 }).toJSDate()),
+    snapshot(clinicB, 'path', prevMonth, 5000, 750, now.minus({ months: 1 }).toJSDate()),
+    snapshot(clinicC, 'path', month, 2000, 300, now.minus({ days: 2 }).toJSDate()),
+  ])
 
   const socialIdBatch = id()
   const comment = 'This is a clear explanation. Saving it for the people who ask the same question.'
@@ -230,8 +253,8 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
   return { created: true }
 }
 
-const entry = process.argv[1]?.includes('seed')
-if (entry) {
+const invoked = typeof process !== 'undefined' && Array.isArray(process.argv) && process.argv.some((arg) => /(?:^|[\\/])seed(?:\.ts)?$/.test(arg))
+if (invoked) {
   const database = await getDatabase()
   await migrate(database)
   const result = await seed(database.db)

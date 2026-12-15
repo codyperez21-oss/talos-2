@@ -19,6 +19,14 @@ export function isProd(): boolean {
   return process.env.NODE_ENV === 'production'
 }
 
+export function isDemoBuild(): boolean {
+  return process.env.DEMO_BUILD === '1'
+}
+
+export function demoSignInAllowed(): boolean {
+  return devLoginAllowed() || isDemoBuild()
+}
+
 export function devLoginAllowed(): boolean {
   return process.env.DEV_LOGIN === '1' && !isProd()
 }

@@ -4,6 +4,7 @@ import { proposeAppointment, rvltnDraft, withdrawDraft } from './ingest-practice
 import {
   decisionAck, emailSent, leadReopened, messageAck, outreachDraft, replyReceived, socialBatch, statusChange, tradingSnapshot, upsertLead, weeklyReport,
 } from './ingest-outreach'
+import { revenueSnapshot } from './ingest-revenue'
 import type { Outcome, PushNote } from './ingest-types'
 
 export type { Outcome, PushNote } from './ingest-types'
@@ -40,6 +41,8 @@ export async function handleIngestEvent(db: Db, principal: Principal, event: Rec
       return messageAck(db, principal, event, now)
     case 'trading_snapshot':
       return tradingSnapshot(db, principal, event, now)
+    case 'revenue_snapshot':
+      return revenueSnapshot(db, principal, event)
     default:
       return { kind: 'rejected', error: 'unknown_type' }
   }

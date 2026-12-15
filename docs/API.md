@@ -1,6 +1,6 @@
 # Bot API
 
-Base URL `{APP_URL}/api/v1`. Authenticate with `X-Ingest-Key: talos_…` or `Authorization: Bearer talos_…`. A key is minted in Settings, shown once, and stored as a hash. Each key is bound to one bot. A coordinator key can see every workspace. Any other key can see only the businesses it was given.
+Base URL `{API_PUBLIC_URL}/api/v1` when the API is the Supabase function (`https://<project-ref>.supabase.co/functions/v1/api/api/v1`). Locally it is `{APP_URL}/api/v1`. Authenticate with `X-Ingest-Key: talos_…` or `Authorization: Bearer talos_…`. A key is minted in Settings, shown once, and stored as a hash. Each key is bound to one bot. A coordinator key can see every workspace. Any other key can see only the businesses it was given.
 
 The same routes exist with the previous names: `/grok-ingest`, `/grok-decisions`, `/grok-bot-messages`, `/grok-rvltn-clients`.
 
@@ -41,6 +41,24 @@ A malformed body is HTTP 400. A well-formed body is HTTP 200 even when individua
 `bot_message_ack`. `{ "type": "bot_message_ack", "message_id": "", "status": "done", "reply": "", "note": "" }`. Polling does not change status. The message stays `queued` until this ack.
 
 `trading_snapshot`. Display only. Keys named `place_order`, `submit_order`, `new_order`, or `live_trading` are rejected with `paper_only`.
+
+`revenue_snapshot`. Outreach workspaces only. Any other kind is `revenue_workspace_only`. Unknown clinic is `unknown_clinic`. A key that cannot see the named business is `business_required`.
+
+```json
+{
+  "type": "revenue_snapshot",
+  "business": "replete",
+  "source": "everest",
+  "clinic_external_id": "demo-clinic-lumen",
+  "period": "2026-12",
+  "gross": 12000,
+  "commission": 1800,
+  "currency": "USD",
+  "as_of": "2026-12-14T15:00:00-05:00"
+}
+```
+
+`gross` and `commission` are dollars. Talos stores `Math.round(dollars * 100)` cents and rejects a value with more than two decimal places. `source` is a short lowercase slug (`everest`, `path`, …). `period` is `YYYY-MM`. `as_of` must carry `Z` or a numeric offset and may be in the past. The same clinic, source, and period upsert: identical cents, currency, and `as_of` are a duplicate; a changed number is stored and alerted as `snapshot_updated`. Share groups are house data, not an ingest event. The partner share is `round(commissionCents * partnerPercent / 100)` once on the clinic's summed commission for that month. Mine is the remainder. A clinic with no group has a partner share of zero. The month view is the latest snapshot for that period, not a sum of days.
 
 A coordinator may name `business` (the slug) when more than one workspace of that kind exists. A scoped key that names the wrong kind is `business_required`.
 

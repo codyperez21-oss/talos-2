@@ -7,8 +7,8 @@ The wordmark, the businesses, the bots, the rates, and the quiet hours are data.
 ## Stack
 
 - Vite, React, and a service worker. The site is a PWA.
-- [Hono](https://hono.dev) serves the API. The same app runs on Node locally and as a Netlify Function in production.
-- Drizzle ORM and Postgres. Production uses [Neon](https://neon.tech) through `@neondatabase/serverless` (a websocket pool, so a function can open a transaction and then disappear). Netlify DB is Neon under another name. Local development and the test suite use PGlite, so there is no database to start. Auth stays in this app.
+- [Hono](https://hono.dev) serves the API. The same app runs on Node locally and as a Supabase Edge Function in production. The browser demo build runs that same app inside the page, on PGlite.
+- Drizzle ORM and Postgres. Production is a Supabase database. Set `DATABASE_DRIVER=neon` only if `DATABASE_URL` is a Neon websocket string. Local development and the test suite use PGlite, so there is no database to start. Auth stays in this app: magic link, passkey, and a device PIN.
 - SMS leaves through the open-source [SMS Gateway for Android](https://docs.sms-gate.app) by capcom6, in **cloud** mode. A function on Netlify cannot open a socket to a phone on a home network, so local mode is not the deployment path.
 
 There is no n8n.
@@ -25,21 +25,21 @@ Open http://localhost:5173. With `DEV_LOGIN=1` the sign-in page has **Open the d
 
 `npm test` covers approval-to-ledger, the hash check, quiet hours, ingest validation, workspace isolation, magic-link reuse, a wrong PIN, and rate limiting.
 
-## Deploy on Netlify
+## Hosting
 
-1. Create a Postgres database and set `DATABASE_URL`. A Netlify DB instance is a Neon database and works as-is.
-2. Generate `TOKEN_ENCRYPTION_KEY` with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. Production refuses to store gateway secrets without it.
-3. Set `APP_URL` to the public origin, with no trailing slash. Magic links, passkeys, and the SMS webhook are built from it.
-4. Connect this repo. `netlify.toml` already sets the build (`npm run build`), the publish directory (`dist`), the functions directory, and a rewrite of `/api/*` onto the function. A scheduled function named `tick` runs every five minutes.
-5. Leave `DEV_LOGIN`, `DEV_EXPOSE_LINKS`, and `DEMO_AUTOREPLY` unset. All three are refused when `NODE_ENV` is `production`.
+The public site is GitHub Pages. The API and the database are a Supabase project. Netlify is not the host, and there is no n8n. The exact steps, the secrets, and the demo-versus-live switch are in [docs/DEPLOY.md](docs/DEPLOY.md).
 
-The first request migrates the database. Sign in with a magic link (Resend) or, after the first sign-in, a passkey. Then set a device PIN from Settings. The PIN unlocks a later visit on that browser. It is not a second account password.
+Leave `DEV_LOGIN`, `DEV_EXPOSE_LINKS`, and `DEMO_AUTOREPLY` unset. All three are refused when `NODE_ENV` is `production`. The Edge Function sets that itself.
+
+`netlify.toml` is left in the repo from an earlier plan. Nothing deploys from it.
+
+Sign in with a magic link (Resend) or, after the first sign-in, a passkey. Then set a device PIN from Settings. The PIN unlocks a later visit on that browser. It is not a second account password. Schema changes are applied with `supabase db push`, not on the first request.
 
 ## Environment
 
 | Name | Required | What it does |
 |---|---|---|
-| `DATABASE_URL` | Production | Neon (or any Postgres) connection string |
+| `DATABASE_URL` | Production | Supabase transaction-pooler URI (port 6543). `DATABASE_DRIVER=neon` keeps the Neon websocket driver |
 | `TOKEN_ENCRYPTION_KEY` | Production | 32-byte base64 key for secrets at rest |
 | `APP_URL` | Yes | Public origin, no trailing slash |
 | `RESEND_API_KEY`, `EMAIL_FROM` | To email magic links | Without them, development can show the link on the page |
@@ -59,7 +59,7 @@ Use cloud mode.
 2. In the app, turn on the **cloud server**, not the local server. Sign in. Copy the username and password.
 3. In Talos Settings, save the SMS username and password. Check health. The line should stop saying the demo gateway is standing in.
 4. In the Android app, open Settings → Webhooks and copy the signing secret. Paste it into Talos as the webhook signing key. Talos checks `HMAC-SHA256(raw body + X-Timestamp)` against `X-Signature`, and it rejects a timestamp more than five minutes off.
-5. Set `APP_URL`, then press **Register webhooks**. That registers `sms:sent`, `sms:delivered`, `sms:failed`, and `system:ping` to `{APP_URL}/api/v1/sms/webhook`.
+5. Press **Register webhooks**. That registers `sms:sent`, `sms:delivered`, `sms:failed`, and `system:ping` to `{API_PUBLIC_URL}/api/v1/sms/webhook` when that variable is set, and otherwise to `{APP_URL}/api/v1/sms/webhook`. On Supabase the function sets `API_PUBLIC_URL` from `SUPABASE_URL`, so the phone calls the function and not the Pages site.
 6. Put your own number on the user record (the seed does this for the demo). **Send test to myself** sends one fixed sentence, `Talos gateway test. No client message was sent.` It is ledgered, it skips quiet hours, and it is not a client text.
 
 Client texts have one path. A draft is approved, the server waits out the undo window, it re-checks the SHA-256 of the exact approved bytes, it writes a ledger row as `queued`, and only then does it call the gateway. Delivery webhooks move that row through `sent` and `delivered`. A failure comes back to Today. Quiet hours are 08:00 inclusive to 21:00 exclusive in the tenant timezone. Outside that window the text waits for the next morning and nothing is handed to the phone.
@@ -68,7 +68,7 @@ Client texts have one path. A draft is approved, the server waits out the undo w
 
 Create a key in Settings. It is shown once and stored as a SHA-256 hash. Send it as `X-Ingest-Key` or `Authorization: Bearer`.
 
-Base URL: `{APP_URL}/api/v1`
+Base URL: `{API_PUBLIC_URL}/api/v1` in production, which is `https://<project-ref>.supabase.co/functions/v1/api/api/v1`. Locally, with no `API_PUBLIC_URL`, it is `{APP_URL}/api/v1`.
 
 The previous paths still answer, so a bot can switch by changing host and key:
 
