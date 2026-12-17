@@ -41,6 +41,7 @@ export function Atmosphere() {
       <div className="volume a" />
       <div className="volume b" />
       <div className="volume c" />
+      <div className="volume d" />
       <div className="grid-floor" />
       <div className="scan" />
       <div className="grain" />

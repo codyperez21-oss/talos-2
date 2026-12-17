@@ -4,6 +4,8 @@ import { api, money } from '../lib/api'
 import { Mark } from '../components/Mark'
 import { QuoteLine } from '../components/QuoteLine'
 import { HoloCore, type CoreRing } from '../components/HoloCore'
+import { CommandWheel } from '../components/CommandWheel'
+import { EtClock } from '../components/EtClock'
 import type { Shares } from '../components/Shares'
 
 type TodayData = {
@@ -23,7 +25,6 @@ export function Today({ name }: { name: string }) {
   const [data, setData] = useState<TodayData | null>(null)
   const [revenue, setRevenue] = useState<number | null>(null)
   const [focus, setFocus] = useState('queue')
-  const [clock, setClock] = useState(() => stamp(new Date()))
   useEffect(() => {
     const load = () => {
       api<TodayData>('/api/ui/today').then(setData).catch(() => undefined)
@@ -32,11 +33,7 @@ export function Today({ name }: { name: string }) {
     load()
     const onVis = () => { if (document.visibilityState === 'visible') load() }
     document.addEventListener('visibilitychange', onVis)
-    const timer = window.setInterval(() => setClock(stamp(new Date())), 1000)
-    return () => {
-      document.removeEventListener('visibilitychange', onVis)
-      window.clearInterval(timer)
-    }
+    return () => document.removeEventListener('visibilitychange', onVis)
   }, [])
   if (!data) {
     return (
@@ -56,17 +53,16 @@ export function Today({ name }: { name: string }) {
   ]
   return (
     <section className="page today">
-      <QuoteLine quote={data.quote} />
+      <QuoteLine quote={data.quote} clock={<EtClock />} />
       <header className="today-head">
-        <p className="kicker">{data.dateLabel} · {clock}</p>
+        <p className="kicker">{data.dateLabel}</p>
         <h2 className="display">{data.greeting}, {first}.</h2>
         {data.brief ? <p className="lede">{data.brief.body}</p> : null}
         <p className={`pill ${tone}`}>{data.gateway.detail}</p>
         {data.brief ? <button className="quiet" onClick={() => api(`/api/ui/briefs/${data.brief!.id}/dismiss`, { method: 'POST' }).then(() => setData({ ...data, brief: null }))}>Set aside</button> : null}
       </header>
-      <div className={`holo-stage focus-${focus}`}>
-        <HoloCore rings={rings} active={focus} onPick={setFocus} />
-        <div className="holo-panels">
+      <div className={`command-stage focus-${focus}`}>
+        <div className="flank">
           <button type="button" className={`card pane${focus === 'queue' ? ' front' : ''}`} onClick={() => setFocus('queue')}>
             <p className="kicker">Queue</p>
             <strong className="metric">{data.badge}</strong>
@@ -77,11 +73,24 @@ export function Today({ name }: { name: string }) {
             <strong className="metric">{data.timeline.length}</strong>
             <p>{data.timeline[0] ? `${data.timeline[0].time} ${data.timeline[0].name}` : 'No session on the calendar today.'}</p>
           </button>
+        </div>
+        <div className="wheel">
+          <CommandWheel badge={data.badge} texts={data.preview.filter((item) => item.family === 'text').length} />
+          <div className="wheel-hole">
+            <HoloCore rings={rings} active={focus} onPick={setFocus} embedded />
+          </div>
+        </div>
+        <div className="flank">
           <button type="button" className={`card pane${focus === 'revenue' ? ' front' : ''}`} onClick={() => setFocus('revenue')}>
             <p className="kicker">Revenue</p>
             <strong className="metric">{revenue == null ? '—' : money(revenue)}</strong>
             <p>Commission booked this month, across every clinic.</p>
           </button>
+          <article className="card pane quiet-pane">
+            <p className="kicker">Next</p>
+            <strong>{data.timeline[0] ? data.timeline[0].name : 'Clear'}</strong>
+            <p>{data.timeline[0] ? `${data.timeline[0].time} · ${data.timeline[0].type}` : 'No session on the calendar today.'}</p>
+          </article>
         </div>
       </div>
       <div className="today-board">
@@ -124,8 +133,4 @@ export function Today({ name }: { name: string }) {
       </div>
     </section>
   )
-}
-
-function stamp(now: Date) {
-  return now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 }

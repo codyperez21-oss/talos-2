@@ -58,6 +58,13 @@ function translateZ(z: number) {
   m[14] = z
   return m
 }
+function scale(size: number) {
+  const m = ident()
+  m[0] = size
+  m[5] = size
+  m[10] = size
+  return m
+}
 
 function sphereLines(lats: number, lons: number) {
   const data: number[] = []
@@ -110,7 +117,7 @@ function particles(count: number) {
   return data
 }
 
-export function HoloCore({ rings, active, onPick }: { rings: CoreRing[]; active: string; onPick: (id: string) => void }) {
+export function HoloCore({ rings, active, onPick, embedded = false }: { rings: CoreRing[]; active: string; onPick: (id: string) => void; embedded?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const activeRef = useRef(active)
   activeRef.current = active
@@ -183,14 +190,20 @@ export function HoloCore({ rings, active, onPick }: { rings: CoreRing[]; active:
         gl.uniform1f(sizeLoc, size)
         gl.drawArrays(mode, 0, count)
       }
-      paint(dustBuf, dust.length / 3, gl.POINTS, [0.45, 0.85, 1, 0.55], lite ? 1.5 : 2.1, ident())
-      paint(globeBuf, globe.length / 3, gl.LINES, [0.55, 0.9, 1, 0.55], 1, ident())
-      const tilts = [0.2, 1.05, 1.9]
+      paint(dustBuf, dust.length / 3, gl.POINTS, [0.45, 0.75, 1, 0.5], lite ? 1.4 : 1.8, ident())
+      paint(globeBuf, globe.length / 3, gl.LINES, [0.35, 0.92, 1, 0.62], 1, ident())
+      const flats = lite ? [0.62, 0.92] : [0.55, 0.78, 1.02]
+      const flatColors = [[0.62, 0.28, 1, 0.38], [0.2, 0.9, 1, 0.55], [0.89, 0.7, 0.32, 0.7]]
+      flats.forEach((size, index) => {
+        const spinFlat = reduce ? 0.2 : time * (0.00012 + index * 0.00005) * (index % 2 ? -1 : 1)
+        paint(ringBuf, loop.length / 3, gl.LINES, flatColors[index] ?? flatColors[0], 1, mul(rotY(spinFlat), scale(size)))
+      })
+      const tilts = [0.35, 1.05, 1.7]
       rings.forEach((ringItem, index) => {
         const on = ringItem.id === activeRef.current
-        const tilt = mul(rotX(tilts[index] ?? 0.4), rotY(reduce ? 0 : time * (0.0002 + index * 0.00015) * (index % 2 ? -1 : 1)))
-        const color = on ? [1, 0.72, 0.35, 0.95] : [0.35, 0.85, 1, 0.42]
-        paint(ringBuf, loop.length / 3, gl.LINES, color, 1, tilt)
+        const tilt = mul(rotX(tilts[index] ?? 0.4), rotY(reduce ? 0 : time * (0.00018 + index * 0.00012) * (index % 2 ? -1 : 1)))
+        const color = on ? [0.96, 0.74, 0.32, 0.95] : [0.22, 0.86, 1, 0.4]
+        paint(ringBuf, loop.length / 3, gl.LINES, color, 1, mul(tilt, scale(1.18)))
       })
       if (!reduce) frame = requestAnimationFrame(draw)
     }
@@ -203,7 +216,7 @@ export function HoloCore({ rings, active, onPick }: { rings: CoreRing[]; active:
 
   const readout = current && typeof current.count === 'number' ? '' : current?.value ?? ''
   return (
-    <div className="holo-core">
+    <div className={embedded ? 'holo-core embedded' : 'holo-core'}>
       <div className="core-visual">
         <div className="css-ring r1" />
         <div className="css-ring r2" />
@@ -214,15 +227,17 @@ export function HoloCore({ rings, active, onPick }: { rings: CoreRing[]; active:
           <span>{current?.label}</span>
         </div>
       </div>
-      <div className="ring-hits">
-        {rings.map((ring) => (
-          <button key={ring.id} type="button" className={ring.id === active ? 'on' : ''} onClick={() => onPick(ring.id)}>
-            <span>{ring.label}</span>
-            <strong>{ring.value}</strong>
-            <small>{ring.detail}</small>
-          </button>
-        ))}
-      </div>
+      {embedded ? null : (
+        <div className="ring-hits">
+          {rings.map((ring) => (
+            <button key={ring.id} type="button" className={ring.id === active ? 'on' : ''} onClick={() => onPick(ring.id)}>
+              <span>{ring.label}</span>
+              <strong>{ring.value}</strong>
+              <small>{ring.detail}</small>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

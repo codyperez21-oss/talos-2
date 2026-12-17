@@ -15,10 +15,11 @@ import {
 const EMAIL = 'cody@example.com'
 
 const QUOTE_LINES = [
-  { body: 'Measure twice. The day is already moving.', tone: 'focus', attribution: 'Talos' },
-  { body: 'The queue is a list, not a verdict. Take the next true thing.', tone: 'calm', attribution: 'Talos' },
-  { body: 'One clear decision beats a tidy stack of maybes.', tone: 'motivate', attribution: 'Talos' },
-  { body: 'Keep the morning small enough to finish.', tone: 'focus', attribution: 'Talos' },
+  { body: 'We suffer more often in imagination than in reality.', tone: 'calm', attribution: 'Seneca' },
+  { body: 'No longer talk at all about the kind of man that a good man ought to be, but be such.', tone: 'focus', attribution: 'Marcus Aurelius' },
+  { body: 'That which is an obstacle on the road helps us on this road.', tone: 'motivate', attribution: 'Marcus Aurelius' },
+  { body: 'Men are disturbed not by things, but by the views which they take of them.', tone: 'calm', attribution: 'Epictetus' },
+  { body: 'While thou livest, while it is in thy power, be good.', tone: 'motivate', attribution: 'Marcus Aurelius' },
 ]
 
 const BUSINESS_COPY = [

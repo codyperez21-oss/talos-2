@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import { resetDemo } from '../lib/demo'
 import { playTone } from '../lib/sound'
+import { EtClock } from './EtClock'
 
 const LINKS = [
   ['/', 'Today'],
@@ -66,6 +67,7 @@ export function Shell({ productName, tagline, onLock, children, demo }: { produc
           ))}
         </nav>
         <div className="side-foot">
+          <EtClock />
           <button className="quiet" onClick={() => setOpen(true)}>Command <span className="muted">Ctrl K</span></button>
           <button className="quiet" onClick={onLock}>Lock</button>
         </div>
