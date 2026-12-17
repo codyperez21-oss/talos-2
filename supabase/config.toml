@@ -13,3 +13,4 @@ major_version = 15
 
 [functions.api]
 verify_jwt = false
+import_map = "./functions/api/deno.json"

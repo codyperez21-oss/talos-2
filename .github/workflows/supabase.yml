@@ -24,6 +24,18 @@ jobs:
           test -n "$SUPABASE_DB_PASSWORD" || { echo "Missing repository secret SUPABASE_DB_PASSWORD. db push uses it to log in to Postgres."; exit 1; }
       - name: Link the project
         run: supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+      # The connector already applied the four SQL files, but recorded
+      # apply-time versions (20261217154407 and the ones after it) instead of
+      # the repo filenames. `supabase db push` will try to apply
+      # 20261215120001, 20261215120002, 20261215120003, and 20261215120004
+      # again until that history is repaired. Do that once, from a linked
+      # machine, before relying on this step:
+      #   supabase migration list --linked
+      #   supabase migration repair --status reverted <each connector version>
+      #   supabase migration repair --status applied 20261215120001
+      #   supabase migration repair --status applied 20261215120002
+      #   supabase migration repair --status applied 20261215120003
+      #   supabase migration repair --status applied 20261215120004
       - name: Push migrations
         run: supabase db push
       - name: Deploy the API function

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { logInfo } from '../lib'
+import { logInfo } from '../lib.ts'
 
 export type OutboundText = { id: string; to: string; text: string }
 export type GatewaySendResult = { id: string; state: string }

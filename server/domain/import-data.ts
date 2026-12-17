@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
-import type { Db } from '../db'
-import { id, toE164 } from '../lib'
-import { businesses, clientNotes, clients, clinics, leads, packages, payments, practiceSessions } from '../schema'
+import type { Db } from '../db.ts'
+import { id, toE164 } from '../lib.ts'
+import { businesses, clientNotes, clients, clinics, leads, packages, payments, practiceSessions } from '../schema.ts'
 
 type Row = Record<string, unknown>
 

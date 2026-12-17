@@ -1,51 +1,48 @@
 import { Hono } from 'hono'
-import { createApp } from '../../../server/http/app'
-import { apiPath } from '../../../server/http/edge-path'
-import { preflight, withCors } from '../../../server/http/cors'
-import { openPostgres } from '../../../server/postgres'
+import { createApp } from '../../../server/http/app.ts'
+import { apiPath } from '../../../server/http/edge-path.ts'
+import { preflight, withCors } from '../../../server/http/cors.ts'
+import { openPostgres } from '../../../server/postgres.ts'
+import { readRuntimeEnv, setRuntimeOverride } from '../../../server/runtime-env.ts'
 
 declare const Deno: {
-  env: {
-    get(name: string): string | undefined
-    toObject(): Record<string, string>
-  }
   serve(handler: (request: Request) => Response | Promise<Response>): void
 }
 
-type EnvBag = { env: Record<string, string | undefined> }
+let database: ReturnType<typeof openPostgres> | undefined
 
-const holder = globalThis as unknown as { process?: EnvBag }
-holder.process ??= { env: {} }
-const env = holder.process.env
+function databaseHandle() {
+  const url = readRuntimeEnv('DATABASE_URL')
+  if (!url) throw new Error('DATABASE_URL is required')
+  database ??= openPostgres(url)
+  return database.db
+}
 
-if (typeof Deno !== 'undefined') {
-  for (const [key, value] of Object.entries(Deno.env.toObject())) {
-    if (env[key] == null) env[key] = value
+// Supabase Edge Runtime exposes process.env as a proxy whose setter calls
+// Deno.env.set, which the deployed runtime rejects with
+// "NotSupported: The operation is not supported". Forced settings stay in
+// the in-memory override map. Reads go through readRuntimeEnv.
+export function configureEdgeRuntime(): void {
+  setRuntimeOverride('NODE_ENV', 'production')
+  setRuntimeOverride('CROSS_SITE_COOKIES', '1')
+  const supabaseUrl = readRuntimeEnv('SUPABASE_URL')
+  if (supabaseUrl && !readRuntimeEnv('API_PUBLIC_URL')) {
+    setRuntimeOverride('API_PUBLIC_URL', `${supabaseUrl.replace(/\/$/, '')}/functions/v1/api`)
   }
 }
 
-env.NODE_ENV = 'production'
-env.CROSS_SITE_COOKIES = '1'
-
-const supabaseUrl = (typeof Deno !== 'undefined' ? Deno.env.get('SUPABASE_URL') : undefined) ?? env.SUPABASE_URL
-if (supabaseUrl && !env.API_PUBLIC_URL) {
-  env.API_PUBLIC_URL = `${supabaseUrl.replace(/\/$/, '')}/functions/v1/api`
-}
-
-const databaseUrl = (typeof Deno !== 'undefined' ? Deno.env.get('DATABASE_URL') : undefined) ?? env.DATABASE_URL
-if (!databaseUrl) throw new Error('DATABASE_URL is required')
-
-const database = openPostgres(databaseUrl)
-const api = createApp(async () => database.db)
-
+const api = createApp(async () => databaseHandle())
 const edge = new Hono().basePath('/api')
 edge.all('*', async (c) => withCors(c.req.raw, await api.fetch(c.req.raw)))
 
+export async function handleRequest(request: Request): Promise<Response> {
+  if (request.method === 'OPTIONS') return preflight(request)
+  const url = new URL(request.url)
+  url.pathname = apiPath(url.pathname)
+  return edge.fetch(new Request(url, request))
+}
+
 if (typeof Deno !== 'undefined') {
-  Deno.serve(async (request) => {
-    if (request.method === 'OPTIONS') return preflight(request)
-    const url = new URL(request.url)
-    url.pathname = apiPath(url.pathname)
-    return edge.fetch(new Request(url, request))
-  })
+  configureEdgeRuntime()
+  Deno.serve(handleRequest)
 }

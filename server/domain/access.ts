@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
-import type { Db } from '../db'
-import { bots, businesses } from '../schema'
+import type { Db } from '../db.ts'
+import { bots, businesses } from '../schema.ts'
 
 export type Principal = {
   keyId: string

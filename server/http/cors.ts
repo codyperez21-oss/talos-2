@@ -1,3 +1,5 @@
+import { readRuntimeEnv } from '../runtime-env.ts'
+
 const PAGES_ORIGIN = 'https://codyperez21-oss.github.io'
 
 export function allowedOrigin(origin: string | null): string | null {
@@ -11,7 +13,7 @@ export function allowedOrigin(origin: string | null): string | null {
   if (url.origin !== origin) return null
   if (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')) return origin
   if (url.origin === PAGES_ORIGIN) return origin
-  const extra = (process.env.CORS_ORIGINS ?? '').split(',').map((item) => item.trim()).filter(Boolean)
+  const extra = (readRuntimeEnv('CORS_ORIGINS') ?? '').split(',').map((item) => item.trim()).filter(Boolean)
   return extra.includes(origin) ? origin : null
 }
 

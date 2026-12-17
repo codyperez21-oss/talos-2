@@ -1,0 +1,13 @@
+{
+  "imports": {
+    "hono": "npm:hono@4.13.27",
+    "hono/": "npm:/hono@4.13.27/",
+    "drizzle-orm": "npm:drizzle-orm@0.44.7",
+    "drizzle-orm/": "npm:/drizzle-orm@0.44.7/",
+    "luxon": "npm:luxon@3.7.2",
+    "postgres": "npm:postgres@4.3.0",
+    "web-push": "npm:web-push@3.6.7",
+    "@simplewebauthn/server": "npm:@simplewebauthn/server@13.3.3",
+    "@simplewebauthn/server/": "npm:/@simplewebauthn/server@13.3.3/"
+  }
+}

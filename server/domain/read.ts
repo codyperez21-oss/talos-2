@@ -1,16 +1,16 @@
 import { and, desc, eq, gte, lte } from 'drizzle-orm'
 import { DateTime } from 'luxon'
-import type { Db } from '../db'
-import { quoteForDay } from '../../shared/quote'
-import { civilDate, greetingFor, iso } from '../lib'
+import type { Db } from '../db.ts'
+import { quoteForDay } from '../../shared/quote.ts'
+import { civilDate, greetingFor, iso } from '../lib.ts'
 import {
   actionItems, bots, briefs, briefDismissals, businesses, clientNotes, clients, clinics,
   clinicTouchpoints, commissionOrders, gatewayStatus, leads, nidoItems, nidoLog, packages, payments, practiceSessions,
   quotes, tenants, tradingSnapshots, users, watchBriefs, watchItems, weeklyReports,
-} from '../schema'
-import { loadQueue } from './queue'
-import { revenueBoard } from './revenue'
-import { secretIsSet } from './records'
+} from '../schema.ts'
+import { loadQueue } from './queue.ts'
+import { revenueBoard } from './revenue.ts'
+import { secretIsSet } from './records.ts'
 
 export async function todayPayload(db: Db, userId: string, tenantId: string, now = new Date()) {
   const tenant = (await db.select().from(tenants).where(eq(tenants.id, tenantId)))[0]

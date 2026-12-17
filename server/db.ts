@@ -1,9 +1,10 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import * as schema from './schema'
+import * as schema from './schema.ts'
 import type { PgliteDatabase } from 'drizzle-orm/pglite'
-import { revenueMigrationSql } from './migrationRevenue'
-import { loadMigrationSql, splitSql } from './sql'
+import { revenueMigrationSql } from './migrationRevenue.ts'
+import { loadMigrationSql, splitSql } from './sql.ts'
+import { readRuntimeEnv } from './runtime-env.ts'
 
 export type Db = PgliteDatabase<typeof schema>
 
@@ -65,20 +66,21 @@ export async function openIndexed(dataDir = 'idb://talos-demo'): Promise<Databas
 }
 
 export async function openDatabase(): Promise<Database> {
-  if (process.env.DATABASE_URL) {
-    const neon = process.env.DATABASE_DRIVER === 'neon'
+  const databaseUrl = readRuntimeEnv('DATABASE_URL')
+  if (databaseUrl) {
+    const neon = readRuntimeEnv('DATABASE_DRIVER') === 'neon'
     const specifier = neon ? './neon.ts' : './postgres.ts'
     const mod = await import(/* @vite-ignore */ specifier) as {
       openNeon?: (url: string) => Promise<Database>
       openPostgres?: (url: string) => Database
     }
-    if (neon) return mod.openNeon!(process.env.DATABASE_URL)
-    return mod.openPostgres!(process.env.DATABASE_URL)
+    if (neon) return mod.openNeon!(databaseUrl)
+    return mod.openPostgres!(databaseUrl)
   }
-  if (process.env.NETLIFY || process.env.NODE_ENV === 'production') {
+  if (readRuntimeEnv('NETLIFY') || readRuntimeEnv('NODE_ENV') === 'production') {
     throw new Error('DATABASE_URL is required')
   }
-  return openFile(process.env.PGLITE_DATA_DIR || '.data/pglite')
+  return openFile(readRuntimeEnv('PGLITE_DATA_DIR') || '.data/pglite')
 }
 
 let singleton: Promise<Database> | null = null

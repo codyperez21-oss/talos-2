@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createApp } from '../server/http/app'
 import { allowedOrigin, preflight, withCors } from '../server/http/cors'
 import { apiPath } from '../server/http/edge-path'
+import { devLoginAllowed, isProd } from '../server/lib'
+import { clearRuntimeOverrides, readRuntimeEnv, REQUIRED_RUNTIME_SECRETS } from '../server/runtime-env'
 import { makeWorld } from './helpers'
 
 const env = { ...process.env }
@@ -17,6 +19,7 @@ function restoreEnv(): void {
 }
 
 afterEach(() => {
+  clearRuntimeOverrides()
   restoreEnv()
 })
 
@@ -80,5 +83,61 @@ describe('edge function', () => {
     const anon = await app.request('/api/session')
     expect(await anon.json()).toMatchObject({ authenticated: false })
     await world.close()
+  })
+
+  it('answers health with 200 and lists missing runtime config', async () => {
+    clearRuntimeOverrides()
+    for (const key of REQUIRED_RUNTIME_SECRETS) delete process.env[key]
+    const app = createApp(async () => {
+      throw new Error('no database')
+    })
+    const response = await app.request('/api/health')
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      ok: true,
+      service: 'talos',
+      ready: false,
+      missing: [...REQUIRED_RUNTIME_SECRETS],
+    })
+  })
+
+  it('boots when process.env rejects writes', async () => {
+    for (const key of REQUIRED_RUNTIME_SECRETS) delete process.env[key]
+    delete process.env.API_PUBLIC_URL
+    process.env.NODE_ENV = 'test'
+    process.env.DEV_LOGIN = '1'
+    process.env.SUPABASE_URL = 'https://ovgjektalommyjtvazty.supabase.co'
+    const { configureEdgeRuntime, handleRequest } = await import('../supabase/functions/api/index.ts')
+    const real = process.env
+    const writes: string[] = []
+    const proxy = new Proxy(real, {
+      get(target, key) {
+        return target[key as string]
+      },
+      set(_target, key) {
+        writes.push(String(key))
+        const error = new Error('The operation is not supported')
+        error.name = 'NotSupported'
+        throw error
+      },
+    })
+    Object.defineProperty(process, 'env', { configurable: true, value: proxy })
+    try {
+      configureEdgeRuntime()
+      expect(isProd()).toBe(true)
+      expect(devLoginAllowed()).toBe(false)
+      expect(readRuntimeEnv('API_PUBLIC_URL')).toBe('https://ovgjektalommyjtvazty.supabase.co/functions/v1/api')
+      const response = await handleRequest(new Request('https://ovgjektalommyjtvazty.supabase.co/functions/v1/api/api/health'))
+      expect(response.status).toBe(200)
+      const body = await response.json() as { ok: boolean; service: string; ready: boolean; missing: string[] }
+      expect(body.ok).toBe(true)
+      expect(body.service).toBe('talos')
+      expect(body.ready).toBe(false)
+      expect(body.missing).toEqual([...REQUIRED_RUNTIME_SECRETS])
+      expect(writes).toEqual([])
+    } finally {
+      Object.defineProperty(process, 'env', { configurable: true, value: real })
+      clearRuntimeOverrides()
+    }
   })
 })

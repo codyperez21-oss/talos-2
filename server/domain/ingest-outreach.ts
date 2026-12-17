@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
-import type { Db } from '../db'
-import { asRecord, DRAFT_ID, id, sha256Hex } from '../lib'
+import type { Db } from '../db.ts'
+import { asRecord, DRAFT_ID, id, sha256Hex } from '../lib.ts'
 import {
   actionItems,
   blockedAddresses,
@@ -14,13 +14,13 @@ import {
   socialItems,
   tradingSnapshots,
   weeklyReports,
-} from '../schema'
-import type { Principal } from './access'
-import { canBusiness, pickBusiness, touchBot } from './access'
-import { ackDecision } from './records'
-import { decisions } from '../schema'
-import type { Outcome, PushNote } from './ingest-types'
-import { parseFuture, textField } from './ingest-types'
+} from '../schema.ts'
+import type { Principal } from './access.ts'
+import { canBusiness, pickBusiness, touchBot } from './access.ts'
+import { ackDecision } from './records.ts'
+import { decisions } from '../schema.ts'
+import type { Outcome, PushNote } from './ingest-types.ts'
+import { parseFuture, textField } from './ingest-types.ts'
 
 const LEAD_STATUSES = new Set(['cold', 'contacted', 'warm', 'reopened', 'call_ready', 'hot_opportunity', 'won', 'lost', 'unsubscribed', 'bounced', 'do_not_contact'])
 const PLATFORMS = new Set(['instagram', 'linkedin', 'threads', 'x', 'tiktok'])

@@ -1,13 +1,13 @@
-import type { Db } from '../db'
-import type { Principal } from './access'
-import { proposeAppointment, rvltnDraft, withdrawDraft } from './ingest-practice'
+import type { Db } from '../db.ts'
+import type { Principal } from './access.ts'
+import { proposeAppointment, rvltnDraft, withdrawDraft } from './ingest-practice.ts'
 import {
   decisionAck, emailSent, leadReopened, messageAck, outreachDraft, replyReceived, socialBatch, statusChange, tradingSnapshot, upsertLead, weeklyReport,
-} from './ingest-outreach'
-import { revenueSnapshot } from './ingest-revenue'
-import type { Outcome, PushNote } from './ingest-types'
+} from './ingest-outreach.ts'
+import { revenueSnapshot } from './ingest-revenue.ts'
+import type { Outcome, PushNote } from './ingest-types.ts'
 
-export type { Outcome, PushNote } from './ingest-types'
+export type { Outcome, PushNote } from './ingest-types.ts'
 
 export async function handleIngestEvent(db: Db, principal: Principal, event: Record<string, unknown>, testMode: boolean, now: Date, pushes: PushNote[]): Promise<Outcome> {
   switch (event.type) {

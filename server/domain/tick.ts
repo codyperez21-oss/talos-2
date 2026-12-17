@@ -1,10 +1,10 @@
 import { and, eq, gte } from 'drizzle-orm'
-import type { Db } from '../db'
-import { civilDate, containsContact, id, sha256Hex } from '../lib'
-import { businesses, clients, practiceSessions, textDrafts } from '../schema'
+import type { Db } from '../db.ts'
+import { civilDate, containsContact, id, sha256Hex } from '../lib.ts'
+import { businesses, clients, practiceSessions, textDrafts } from '../schema.ts'
 import { DateTime } from 'luxon'
-import type { SmsGateway } from './gateway'
-import { releaseDue } from './sms'
+import type { SmsGateway } from './gateway.ts'
+import { releaseDue } from './sms.ts'
 
 export async function runTick(db: Db, gateway: SmsGateway, now = new Date()): Promise<void> {
   await releaseDue(db, gateway, now)

@@ -37,7 +37,7 @@ In **Project Settings → Database → Connection string**, choose the **Transac
 
 Gateway username, password, and signing key are not function secrets. After you can sign in, Settings stores them encrypted with `TOKEN_ENCRYPTION_KEY`.
 
-Leave `DEV_LOGIN`, `DEV_EXPOSE_LINKS`, and `DEMO_AUTOREPLY` unset. The function sets `NODE_ENV=production`, so those stay refused.
+Leave `DEV_LOGIN`, `DEV_EXPOSE_LINKS`, and `DEMO_AUTOREPLY` unset. The function forces `NODE_ENV=production` and `CROSS_SITE_COOKIES=1` in memory (it does not write `process.env`), so those stay refused.
 
 Generate the encryption key on your own machine. Do not commit it.
 
@@ -109,7 +109,7 @@ If the extensions cannot be enabled, use **Edge Functions → Schedules** on the
 
 The function allows `https://codyperez21-oss.github.io`, any `http://localhost` port, and any `http://127.0.0.1` port. Extra origins go in the function secret `CORS_ORIGINS` as a comma-separated list.
 
-Health check: `GET https://<project-ref>.supabase.co/functions/v1/api/api/health` returns `{ "ok": true, "service": "talos" }`.
+Health check: `GET https://<project-ref>.supabase.co/functions/v1/api/api/health` returns HTTP 200 `{ "ok": true, "service": "talos", "ready": true, "missing": [] }` once the function secrets above are set. Before they are set it still returns HTTP 200, with `ready: false` and the missing names in `missing`. It does not open the database.
 
 Bot base URL: `https://<project-ref>.supabase.co/functions/v1/api/api/v1`
 

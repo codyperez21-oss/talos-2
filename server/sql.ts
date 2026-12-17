@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { migrationSql } from './migrationSql'
+import { migrationSql } from './migrationSql.ts'
 
 export function loadMigrationSql(): string {
   const candidates = [

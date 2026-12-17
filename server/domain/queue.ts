@@ -1,6 +1,6 @@
 import { and, eq, gte } from 'drizzle-orm'
-import type { Db } from '../db'
-import { iso } from '../lib'
+import type { Db } from '../db.ts'
+import { iso } from '../lib.ts'
 import {
   actionItems,
   appointmentProposals,
@@ -14,7 +14,7 @@ import {
   socialBatches,
   socialItems,
   textDrafts,
-} from '../schema'
+} from '../schema.ts'
 
 export type QueueCard = {
   id: string

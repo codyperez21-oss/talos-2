@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { DateTime } from 'luxon'
+import { readRuntimeEnv } from './runtime-env.ts'
 
 export const id = () => randomBytes(16).toString('hex')
 
@@ -16,11 +17,11 @@ export function randomToken(bytes = 32): string {
 }
 
 export function isProd(): boolean {
-  return process.env.NODE_ENV === 'production'
+  return readRuntimeEnv('NODE_ENV') === 'production'
 }
 
 export function isDemoBuild(): boolean {
-  return process.env.DEMO_BUILD === '1'
+  return readRuntimeEnv('DEMO_BUILD') === '1'
 }
 
 export function demoSignInAllowed(): boolean {
@@ -28,19 +29,19 @@ export function demoSignInAllowed(): boolean {
 }
 
 export function devLoginAllowed(): boolean {
-  return process.env.DEV_LOGIN === '1' && !isProd()
+  return readRuntimeEnv('DEV_LOGIN') === '1' && !isProd()
 }
 
 export function exposeLinksAllowed(): boolean {
-  return process.env.DEV_EXPOSE_LINKS === '1' && !isProd()
+  return readRuntimeEnv('DEV_EXPOSE_LINKS') === '1' && !isProd()
 }
 
 export function demoAutoreply(): boolean {
-  return process.env.DEMO_AUTOREPLY === '1' && !isProd()
+  return readRuntimeEnv('DEMO_AUTOREPLY') === '1' && !isProd()
 }
 
 function encryptionKey(): Buffer | null {
-  const raw = process.env.TOKEN_ENCRYPTION_KEY
+  const raw = readRuntimeEnv('TOKEN_ENCRYPTION_KEY')
   if (!raw) return null
   const buf = Buffer.from(raw, 'base64')
   if (buf.length !== 32) throw new Error('TOKEN_ENCRYPTION_KEY must decode to 32 bytes')

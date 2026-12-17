@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { DateTime } from 'luxon'
-import type { Db } from '../db'
-import { businesses, clinics, revenueShareGroups, revenueSnapshots, tenants } from '../schema'
+import type { Db } from '../db.ts'
+import { businesses, clinics, revenueShareGroups, revenueSnapshots, tenants } from '../schema.ts'
 
 export type ShareClinic = {
   clinicId: string

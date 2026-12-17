@@ -1,18 +1,19 @@
 import { Hono } from 'hono'
 import { timingSafeEqual } from 'node:crypto'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
-import type { Db } from '../db'
+import type { Db } from '../db.ts'
 import {
   consumeMagicLink, destroySession, hitLimit, lockSession, loginOptions, loginPasskey, openSession,
   registerPasskey, registrationOptions, savePin, startMagicLink, unlockWithPin, userByEmail,
-} from '../domain/auth'
-import { demoSignInAllowed, exposeLinksAllowed, isDemoBuild, logInfo, sha256Hex } from '../lib'
-import { runTick } from '../domain/tick'
-import { tenants, users } from '../schema'
+} from '../domain/auth.ts'
+import { demoSignInAllowed, exposeLinksAllowed, isDemoBuild, logInfo, sha256Hex } from '../lib.ts'
+import { missingRuntimeSecrets, readRuntimeEnv } from '../runtime-env.ts'
+import { runTick } from '../domain/tick.ts'
+import { tenants, users } from '../schema.ts'
 import { eq } from 'drizzle-orm'
-import { registerBotRoutes } from './bot'
-import { authPayload, clearSessionCookie, csrfOk, currentUser, deviceId, gatewayFor, readSessionToken, writeSessionCookie } from './context'
-import { registerUiRoutes } from './ui'
+import { registerBotRoutes } from './bot.ts'
+import { authPayload, clearSessionCookie, csrfOk, currentUser, deviceId, gatewayFor, readSessionToken, writeSessionCookie } from './context.ts'
+import { registerUiRoutes } from './ui.ts'
 
 export function createApp(getDb: () => Promise<Db>): Hono {
   const app = new Hono()
@@ -21,7 +22,10 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     return c.json({ ok: false, error: 'server' }, 500)
   })
 
-  app.get('/api/health', (c) => c.json({ ok: true, service: 'talos' }))
+  app.get('/api/health', (c) => {
+    const missing = missingRuntimeSecrets()
+    return c.json({ ok: true, service: 'talos', ready: missing.length === 0, missing })
+  })
 
   app.get('/api/public/brand', async (c) => {
     const db = await getDb()
@@ -43,13 +47,13 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     if (!limited.ok) return c.json({ ok: true, retryAfter: limited.retryAfter })
     const started = email.includes('@') ? await startMagicLink(db, email) : null
     const payload: { ok: true; devLink?: string } = { ok: true }
-    if (started && exposeLinksAllowed()) payload.devLink = `${process.env.APP_URL ?? 'http://localhost:5173'}/login#${started.token}`
-    if (started && !isDemoBuild() && process.env.RESEND_API_KEY && process.env.EMAIL_FROM) {
-      const link = `${process.env.APP_URL ?? ''}/login#${started.token}`
+    if (started && exposeLinksAllowed()) payload.devLink = `${readRuntimeEnv('APP_URL') ?? 'http://localhost:5173'}/login#${started.token}`
+    if (started && !isDemoBuild() && readRuntimeEnv('RESEND_API_KEY') && readRuntimeEnv('EMAIL_FROM')) {
+      const link = `${readRuntimeEnv('APP_URL') ?? ''}/login#${started.token}`
       await fetch('https://api.resend.com/emails', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: process.env.EMAIL_FROM, to: email, subject: 'Your sign-in link', text: `Open this link to sign in. It expires in 15 minutes.\n\n${link}` }),
+        headers: { Authorization: `Bearer ${readRuntimeEnv('RESEND_API_KEY')}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: readRuntimeEnv('EMAIL_FROM'), to: email, subject: 'Your sign-in link', text: `Open this link to sign in. It expires in 15 minutes.\n\n${link}` }),
       }).catch(() => undefined)
     }
     return c.json(payload)
@@ -139,7 +143,7 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     const db = await getDb()
     const found = await currentUser(db, c)
     if (!found || found.locked) return c.json({ ok: false, error: 'unauthorized' }, 401)
-    const options = await registrationOptions(db, found.user.id, c.req.header('origin'), process.env.APP_URL)
+    const options = await registrationOptions(db, found.user.id, c.req.header('origin'), readRuntimeEnv('APP_URL'))
     if (!options) return c.json({ ok: false, error: 'origin' }, 400)
     return c.json(options)
   })
@@ -151,14 +155,14 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     if (!found || found.locked) return c.json({ ok: false, error: 'unauthorized' }, 401)
     const body = await c.req.json().catch(() => null) as RegistrationResponseJSON | null
     if (!body) return c.json({ ok: false, error: 'bad_body' }, 400)
-    return c.json(await registerPasskey(db, found.user.id, body, c.req.header('origin'), process.env.APP_URL))
+    return c.json(await registerPasskey(db, found.user.id, body, c.req.header('origin'), readRuntimeEnv('APP_URL')))
   })
 
   app.post('/api/auth/passkey/login/options', async (c) => {
     if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
     const db = await getDb()
     const body = await c.req.json().catch(() => null) as { email?: string } | null
-    const options = body?.email ? await loginOptions(db, body.email, c.req.header('origin'), process.env.APP_URL) : null
+    const options = body?.email ? await loginOptions(db, body.email, c.req.header('origin'), readRuntimeEnv('APP_URL')) : null
     if (!options) return c.json({ ok: false, error: 'unavailable' }, 400)
     return c.json(options)
   })
@@ -168,7 +172,7 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     const db = await getDb()
     const body = await c.req.json().catch(() => null) as AuthenticationResponseJSON | null
     if (!body) return c.json({ ok: false, error: 'bad_body' }, 400)
-    const logged = await loginPasskey(db, body, deviceId(c), c.req.header('origin'), process.env.APP_URL)
+    const logged = await loginPasskey(db, body, deviceId(c), c.req.header('origin'), readRuntimeEnv('APP_URL'))
     if (!logged) return c.json({ ok: false, error: 'verify' }, 401)
     writeSessionCookie(c, logged.session)
     return c.json(authPayload(logged.session))
@@ -188,7 +192,7 @@ export function createApp(getDb: () => Promise<Db>): Hono {
 }
 
 function tickAuthorized(header: string | undefined): boolean {
-  const expected = process.env.TICK_SECRET ?? ''
+  const expected = readRuntimeEnv('TICK_SECRET') ?? ''
   if (!expected || !header) return false
   const left = Buffer.from(sha256Hex(header))
   const right = Buffer.from(sha256Hex(expected))

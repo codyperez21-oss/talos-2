@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { DateTime } from 'luxon'
-import type { Db } from '../db'
-import { addMs, containsContact, hasExplicitOffset, id, sha256Hex } from '../lib'
+import type { Db } from '../db.ts'
+import { addMs, containsContact, hasExplicitOffset, id, sha256Hex } from '../lib.ts'
 import {
   actionItems,
   appointmentProposals,
@@ -17,9 +17,9 @@ import {
   socialItems,
   tenants,
   textDrafts,
-} from '../schema'
-import { botForBusiness, coordinatorSlug } from './access'
-import { audit, recordDecision } from './records'
+} from '../schema.ts'
+import { botForBusiness, coordinatorSlug } from './access.ts'
+import { audit, recordDecision } from './records.ts'
 
 export type DecideInput = {
   tenantId: string

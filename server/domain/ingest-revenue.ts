@@ -1,10 +1,10 @@
 import { and, eq } from 'drizzle-orm'
 import { DateTime } from 'luxon'
-import type { Db } from '../db'
-import { id } from '../lib'
-import { clinics, revenueSnapshots } from '../schema'
-import { canBusiness, pickBusiness, type Principal } from './access'
-import type { Outcome } from './ingest-types'
+import type { Db } from '../db.ts'
+import { id } from '../lib.ts'
+import { clinics, revenueSnapshots } from '../schema.ts'
+import { canBusiness, pickBusiness, type Principal } from './access.ts'
+import type { Outcome } from './ingest-types.ts'
 
 const SOURCE = /^[a-z][a-z0-9_-]{0,39}$/
 const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/

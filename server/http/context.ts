@@ -1,15 +1,16 @@
 import type { Context } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
-import type { Db } from '../db'
-import { sessionFromToken } from '../domain/auth'
-import { createHttpGateway, MemoryGateway, type SmsGateway } from '../domain/gateway'
-import { getSecret } from '../domain/records'
-import { isDemoBuild } from '../lib'
+import type { Db } from '../db.ts'
+import { readRuntimeEnv } from '../runtime-env.ts'
+import { sessionFromToken } from '../domain/auth.ts'
+import { createHttpGateway, MemoryGateway, type SmsGateway } from '../domain/gateway.ts'
+import { getSecret } from '../domain/records.ts'
+import { isDemoBuild } from '../lib.ts'
 
 export const SESSION_COOKIE = 'talos_session'
 
 function crossSite(): boolean {
-  return process.env.CROSS_SITE_COOKIES === '1'
+  return readRuntimeEnv('CROSS_SITE_COOKIES') === '1'
 }
 
 export function readSessionToken(c: Context): string | undefined {
@@ -37,7 +38,7 @@ export function writeSessionCookie(c: Context, token: string): void {
       maxAge: 30 * 24 * 60 * 60,
     })
   } else {
-    const secure = (process.env.APP_URL ?? '').startsWith('https://')
+    const secure = (readRuntimeEnv('APP_URL') ?? '').startsWith('https://')
     setCookie(c, SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: 'Lax',

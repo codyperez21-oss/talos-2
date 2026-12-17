@@ -7,10 +7,10 @@ import {
 } from '@simplewebauthn/server'
 import { isoBase64URL } from '@simplewebauthn/server/helpers'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
-import type { Db } from '../db'
-import { hashPin, id, randomToken, sha256Hex, verifyPin } from '../lib'
-import { authSessions, devicePins, magicLinks, rateLimits, users, webauthnChallenges, webauthnCredentials } from '../schema'
-import { audit } from './records'
+import type { Db } from '../db.ts'
+import { hashPin, id, isProd, randomToken, sha256Hex, verifyPin } from '../lib.ts'
+import { authSessions, devicePins, magicLinks, rateLimits, users, webauthnChallenges, webauthnCredentials } from '../schema.ts'
+import { audit } from './records.ts'
 
 const PIN_RE = /^\d{4,6}$/
 
@@ -124,7 +124,7 @@ function originOf(origin: string | undefined, appUrl: string | undefined): { ori
   if (!raw) return null
   try {
     const url = new URL(raw)
-    if (appUrl && process.env.NODE_ENV === 'production' && url.origin !== new URL(appUrl).origin) return null
+    if (appUrl && isProd() && url.origin !== new URL(appUrl).origin) return null
     return { origin: url.origin, rpID: url.hostname }
   } catch {
     return null

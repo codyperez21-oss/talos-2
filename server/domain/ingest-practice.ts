@@ -1,12 +1,12 @@
 import { and, eq } from 'drizzle-orm'
 import { DateTime } from 'luxon'
-import type { Db } from '../db'
-import { DRAFT_ID, containsContact, containsFullName, hasExplicitOffset, id, sha256Hex } from '../lib'
-import { appointmentProposals, bots, clients, draftRecipients, practiceSessions, textDrafts } from '../schema'
-import type { Principal } from './access'
-import { canBusiness, pickBusiness, touchBot } from './access'
-import type { Outcome, PushNote } from './ingest-types'
-import { parseFuture, textField } from './ingest-types'
+import type { Db } from '../db.ts'
+import { DRAFT_ID, containsContact, containsFullName, hasExplicitOffset, id, sha256Hex } from '../lib.ts'
+import { appointmentProposals, bots, clients, draftRecipients, practiceSessions, textDrafts } from '../schema.ts'
+import type { Principal } from './access.ts'
+import { canBusiness, pickBusiness, touchBot } from './access.ts'
+import type { Outcome, PushNote } from './ingest-types.ts'
+import { parseFuture, textField } from './ingest-types.ts'
 
 export async function rvltnDraft(db: Db, principal: Principal, event: Record<string, unknown>, testMode: boolean, now: Date, pushes: PushNote[]): Promise<Outcome> {
   const alerts: string[] = []

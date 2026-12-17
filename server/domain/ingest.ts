@@ -1,11 +1,11 @@
 import { and, eq } from 'drizzle-orm'
-import type { Db } from '../db'
-import { REQUEST_ID, asRecord, id } from '../lib'
-import { ingestReceipts } from '../schema'
-import type { Principal } from './access'
-import { handleIngestEvent, type Outcome, type PushNote } from './ingest-events'
+import type { Db } from '../db.ts'
+import { REQUEST_ID, asRecord, id } from '../lib.ts'
+import { ingestReceipts } from '../schema.ts'
+import type { Principal } from './access.ts'
+import { handleIngestEvent, type Outcome, type PushNote } from './ingest-events.ts'
 
-export type { PushNote } from './ingest-events'
+export type { PushNote } from './ingest-events.ts'
 
 export type IngestResponse = {
   accepted: number
@@ -91,7 +91,7 @@ export async function ingest(db: Db, principal: Principal, body: unknown, now = 
       return outcome
     })
     if (!parsed.test) {
-      const { dispatchPushes } = await import('./push')
+      const { dispatchPushes } = await import('./push.ts')
       await dispatchPushes(db, pushes)
     }
     return response

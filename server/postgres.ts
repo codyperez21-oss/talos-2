@@ -1,7 +1,7 @@
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
-import type { Database, Db } from './db'
-import * as schema from './schema'
+import type { Database, Db } from './db.ts'
+import * as schema from './schema.ts'
 
 export function openPostgres(connectionString: string): Database {
   const sql = postgres(connectionString, { prepare: false, max: 1 })

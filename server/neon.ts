@@ -1,5 +1,5 @@
-import type { Database, Db } from './db'
-import * as schema from './schema'
+import type { Database, Db } from './db.ts'
+import * as schema from './schema.ts'
 
 type QueryClient = {
   query: (sqlText: string) => Promise<{ rows: Record<string, unknown>[] }>

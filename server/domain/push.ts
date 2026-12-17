@@ -1,15 +1,16 @@
 import webpush from 'web-push'
 import { eq } from 'drizzle-orm'
-import type { Db } from '../db'
-import { isDemoBuild, logInfo } from '../lib'
-import { pushSubscriptions } from '../schema'
-import type { PushNote } from './ingest-types'
+import type { Db } from '../db.ts'
+import { readRuntimeEnv } from '../runtime-env.ts'
+import { isDemoBuild, logInfo } from '../lib.ts'
+import { pushSubscriptions } from '../schema.ts'
+import type { PushNote } from './ingest-types.ts'
 
 export async function dispatchPushes(db: Db, notes: PushNote[]): Promise<void> {
-  const publicKey = process.env.VAPID_PUBLIC_KEY
-  const privateKey = process.env.VAPID_PRIVATE_KEY
+  const publicKey = readRuntimeEnv('VAPID_PUBLIC_KEY')
+  const privateKey = readRuntimeEnv('VAPID_PRIVATE_KEY')
   if (!publicKey || !privateKey || notes.length === 0 || isDemoBuild()) return
-  webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:talos@localhost', publicKey, privateKey)
+  webpush.setVapidDetails(readRuntimeEnv('VAPID_SUBJECT') || 'mailto:talos@localhost', publicKey, privateKey)
   for (const note of notes) {
     const subs = await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.tenantId, note.tenantId))
     for (const sub of subs) {

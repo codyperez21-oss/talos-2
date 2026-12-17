@@ -1,10 +1,10 @@
 import { and, eq, gte, inArray, lte } from 'drizzle-orm'
-import type { Db } from '../db'
-import { addMs, hmacHex, id, logInfo, sha256Hex, toE164 } from '../lib'
-import { clients, decisions, smsLedger, tenants, textDrafts } from '../schema'
-import { audit, recordDecision } from './records'
-import { gatewayFailure, type SmsGateway } from './gateway'
-import { coordinatorSlug } from './access'
+import type { Db } from '../db.ts'
+import { addMs, hmacHex, id, logInfo, sha256Hex, toE164 } from '../lib.ts'
+import { clients, decisions, smsLedger, tenants, textDrafts } from '../schema.ts'
+import { audit, recordDecision } from './records.ts'
+import { gatewayFailure, type SmsGateway } from './gateway.ts'
+import { coordinatorSlug } from './access.ts'
 import { timingSafeEqual } from 'node:crypto'
 
 const TEN_SECONDS = 10_000
@@ -91,7 +91,7 @@ export async function sendDraft(db: Db, gateway: SmsGateway, original: Draft, no
   const tenant = await tenantOf(db, original.tenantId)
   if (!tenant) return false
   if (!original.forceSend) {
-    const { evaluateQuietHours } = await import('../lib')
+    const { evaluateQuietHours } = await import('../lib.ts')
     const quiet = evaluateQuietHours(now, tenant.timezone, tenant.quietStart, tenant.quietEnd)
     if (!quiet.open) {
       await db.update(textDrafts).set({
@@ -315,7 +315,7 @@ export async function applySmsWebhook(db: Db, tenantId: string, rawBody: string,
   }
   const event = body.event ?? ''
   if (event === 'system:ping') {
-    const { gatewayStatus } = await import('../schema')
+    const { gatewayStatus } = await import('../schema.ts')
     await db.insert(gatewayStatus).values({
       tenantId,
       mode: 'cloud',

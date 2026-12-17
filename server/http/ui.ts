@@ -1,20 +1,21 @@
 import { and, asc, desc, eq, gte, lte } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
-import type { Db } from '../db'
-import { containsContact, id, isDemoBuild, mintApiKey, sha256Hex, toE164 } from '../lib'
-import { decide, undoApproval } from '../domain/approvals'
-import { listChat, postChat } from '../domain/chat'
-import { importWorkspace, type ImportPayload } from '../domain/import-data'
-import { loadQueue } from '../domain/queue'
-import { botCards, clientDetail, clientList, clinicBoard, nidoPayload, numbersPayload, todayPayload, tradingPayload, watchPayload, weeklyPayload } from '../domain/read'
-import { outreachBusiness } from '../domain/revenue'
-import { audit, putSecret, secretIsSet } from '../domain/records'
-import { reopenLead } from '../domain/ingest-outreach'
-import { releaseDue, sendOperatorTest } from '../domain/sms'
-import { apiKeys, appointmentProposals, blockedAddresses, bots, briefDismissals, businesses, clientNotes, clients, clinics, clinicTouchpoints, gatewayStatus, leads, nidoItems, outreachBatches, outreachDrafts, packages, payments, practiceSessions, pushSubscriptions, tenants } from '../schema'
-import { MemoryGateway } from '../domain/gateway'
-import { csrfOk, currentUser, gatewayFor } from './context'
+import type { Db } from '../db.ts'
+import { containsContact, id, isDemoBuild, mintApiKey, sha256Hex, toE164 } from '../lib.ts'
+import { readRuntimeEnv } from '../runtime-env.ts'
+import { decide, undoApproval } from '../domain/approvals.ts'
+import { listChat, postChat } from '../domain/chat.ts'
+import { importWorkspace, type ImportPayload } from '../domain/import-data.ts'
+import { loadQueue } from '../domain/queue.ts'
+import { botCards, clientDetail, clientList, clinicBoard, nidoPayload, numbersPayload, todayPayload, tradingPayload, watchPayload, weeklyPayload } from '../domain/read.ts'
+import { outreachBusiness } from '../domain/revenue.ts'
+import { audit, putSecret, secretIsSet } from '../domain/records.ts'
+import { reopenLead } from '../domain/ingest-outreach.ts'
+import { releaseDue, sendOperatorTest } from '../domain/sms.ts'
+import { apiKeys, appointmentProposals, blockedAddresses, bots, briefDismissals, businesses, clientNotes, clients, clinics, clinicTouchpoints, gatewayStatus, leads, nidoItems, outreachBatches, outreachDrafts, packages, payments, practiceSessions, pushSubscriptions, tenants } from '../schema.ts'
+import { MemoryGateway } from '../domain/gateway.ts'
+import { csrfOk, currentUser, gatewayFor } from './context.ts'
 
 type Actor = NonNullable<Awaited<ReturnType<typeof currentUser>>>
 
@@ -98,11 +99,11 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
       items: Array.isArray(body.items) ? body.items as { item_no: number; decision: string; text?: string | null }[] : null,
     })
     if (!result.ok) return c.json(result, result.error === 'not_found' ? 404 : 409)
-    if (result.calendar && process.env.CALENDAR_WEBHOOK_URL && !isDemoBuild()) {
+    if (result.calendar && readRuntimeEnv('CALENDAR_WEBHOOK_URL') && !isDemoBuild()) {
       try {
-        const response = await fetch(process.env.CALENDAR_WEBHOOK_URL, {
+        const response = await fetch(readRuntimeEnv('CALENDAR_WEBHOOK_URL')!, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Talos-Signature': sha256Hex(`${process.env.CALENDAR_WEBHOOK_SECRET ?? ''}:${result.calendar.sessionId}`) },
+          headers: { 'Content-Type': 'application/json', 'X-Talos-Signature': sha256Hex(`${readRuntimeEnv('CALENDAR_WEBHOOK_SECRET') ?? ''}:${result.calendar.sessionId}`) },
           body: JSON.stringify({ event: 'session.approved', session_id: result.calendar.sessionId, start: result.calendar.start, end: result.calendar.end, session_type: result.calendar.sessionType }),
           signal: AbortSignal.timeout(8000),
         })
@@ -439,7 +440,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
         hermes_webhook_url: await secretIsSet(db, tenant.id, 'hermes_webhook_url'),
         hermes_webhook_secret: await secretIsSet(db, tenant.id, 'hermes_webhook_secret'),
       },
-      vapidPublic: process.env.VAPID_PUBLIC_KEY ?? null,
+      vapidPublic: readRuntimeEnv('VAPID_PUBLIC_KEY') ?? null,
       demo: isDemoBuild(),
     })
   })
@@ -520,7 +521,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const who = await actor(db, c)
     if (isResponse(who)) return who
     const gateway = await gatewayFor(db, who.user.tenantId)
-    const apiBase = (process.env.API_PUBLIC_URL || process.env.APP_URL || '').replace(/\/$/, '')
+    const apiBase = (readRuntimeEnv('API_PUBLIC_URL') || readRuntimeEnv('APP_URL') || '').replace(/\/$/, '')
     if (!apiBase || !gateway.registerWebhooks) return c.json({ ok: false, error: 'gateway_not_configured' }, 400)
     const result = await gateway.registerWebhooks(`${apiBase}/api/v1/sms/webhook`)
     await audit(db, { tenantId: who.user.tenantId, actorType: 'user', actorId: who.user.id, action: 'sms.webhooks', entityType: 'tenant', entityId: who.user.tenantId, meta: { registered: result.registered.length } })

@@ -1,9 +1,9 @@
 import { and, desc, eq } from 'drizzle-orm'
-import type { Db } from '../db'
-import { demoAutoreply, hmacHex, id, isDemoBuild } from '../lib'
-import { botMessages, bots } from '../schema'
-import { touchBot } from './access'
-import { getSecret } from './records'
+import type { Db } from '../db.ts'
+import { demoAutoreply, hmacHex, id, isDemoBuild } from '../lib.ts'
+import { botMessages, bots } from '../schema.ts'
+import { touchBot } from './access.ts'
+import { getSecret } from './records.ts'
 
 export async function postChat(db: Db, input: {
   tenantId: string

@@ -1,10 +1,10 @@
 import { and, eq, sql } from 'drizzle-orm'
-import type { Db } from '../db'
-import { id } from '../lib'
-import { auditLog, decisions, idCounters, tenantSecrets } from '../schema'
-import { decryptSecret, encryptSecret } from '../lib'
-import type { Principal } from './access'
-import { canBusiness } from './access'
+import type { Db } from '../db.ts'
+import { id } from '../lib.ts'
+import { auditLog, decisions, idCounters, tenantSecrets } from '../schema.ts'
+import { decryptSecret, encryptSecret } from '../lib.ts'
+import type { Principal } from './access.ts'
+import { canBusiness } from './access.ts'
 
 const RANGES = {
   weekly: 4_000_000_001,
