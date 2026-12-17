@@ -58,8 +58,10 @@ export function Today({ name }: { name: string }) {
         <p className="kicker">{data.dateLabel}</p>
         <h2 className="display">{data.greeting}, {first}.</h2>
         {data.brief ? <p className="lede">{data.brief.body}</p> : null}
-        <p className={`pill ${tone}`}>{data.gateway.detail}</p>
-        {data.brief ? <button className="quiet" onClick={() => api(`/api/ui/briefs/${data.brief!.id}/dismiss`, { method: 'POST' }).then(() => setData({ ...data, brief: null }))}>Set aside</button> : null}
+        <div className="row today-actions">
+          <p className={`pill ${tone}`}>{data.gateway.detail}</p>
+          {data.brief ? <button className="quiet" onClick={() => api(`/api/ui/briefs/${data.brief!.id}/dismiss`, { method: 'POST' }).then(() => setData({ ...data, brief: null }))}>Set aside</button> : null}
+        </div>
       </header>
       <div className={`command-stage focus-${focus}`}>
         <div className="flank">

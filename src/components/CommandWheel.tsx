@@ -22,6 +22,14 @@ export function CommandWheel({ badge, texts }: { badge: number; texts: number })
   )
 }
 
+const INNER = 58
+const OUTER = 96
+const ICON = 7.2
+const LABEL = 3.55
+const STACK_GAP = 2.5
+const PILL_H = 4.4
+const PILL_GAP = 1.7
+
 function Wedge({ mod, index, count, badge, texts }: { mod: (typeof MODULES)[number]; index: number; count: number; badge: number; texts: number }) {
   const href = useHref(mod.to)
   const navigate = useNavigate()
@@ -39,19 +47,45 @@ function Wedge({ mod, index, count, badge, texts }: { mod: (typeof MODULES)[numb
         : pathname === mod.to || pathname.startsWith(`${mod.to}/`)
   const mark = mod.id === 'approvals' && badge > 0 ? (badge > 9 ? '9+' : String(badge)) : mod.id === 'texting' && texts > 0 ? String(texts) : ''
   const alert = mod.id === 'approvals' && badge > 0
-  const iconAt = point(100, 100, 70, mid)
-  const labelAt = point(100, 100, 84, mid)
+  const at = point(100, 100, centroidRadius(INNER, OUTER, start, end), mid)
+  const stack = stackOffset(mark !== '')
+  const pillW = Math.max(7.4, mark.length * 2.2 + 3.4)
   return (
     <a
       href={href}
       className={current ? 'wedge on' : alert ? 'wedge alert' : 'wedge'}
       onClick={(event) => { event.preventDefault(); playTone('tick'); navigate(mod.to) }}
     >
-      <path d={wedge(100, 100, 58, 96, start, end)} />
-      <Icon id={mod.id} x={iconAt.x} y={iconAt.y} />
-      <text x={labelAt.x} y={labelAt.y}>{mod.label}{mark ? <tspan className="wedge-mark" dx="1.4">{mark}</tspan> : null}</text>
+      <path d={wedge(100, 100, INNER, OUTER, start, end)} />
+      <g className="wedge-stack" transform={`translate(${at.x} ${at.y})`}>
+        {mark ? (
+          <g className="wedge-pill">
+            <rect x={-pillW / 2} y={stack.pill - PILL_H / 2} width={pillW} height={PILL_H} rx={PILL_H / 2} />
+            <text x="0" y={stack.pill}>{mark}</text>
+          </g>
+        ) : null}
+        <Icon id={mod.id} x={-ICON / 2} y={stack.icon} />
+        <text className="wedge-label" x="0" y={stack.label}>{mod.label}</text>
+      </g>
     </a>
   )
+}
+
+/** Polar centroid of an annular sector, along its bisector. */
+function centroidRadius(inner: number, outer: number, start: number, end: number) {
+  const alpha = (end - start) / 2
+  return (2 * Math.sin(alpha) / (3 * alpha)) * ((outer ** 3 - inner ** 3) / (outer ** 2 - inner ** 2))
+}
+
+function stackOffset(hasMark: boolean) {
+  const text = LABEL * 1.05
+  const height = (hasMark ? PILL_H + PILL_GAP : 0) + ICON + STACK_GAP + text
+  let cursor = -height / 2
+  const pill = cursor + PILL_H / 2
+  if (hasMark) cursor += PILL_H + PILL_GAP
+  const icon = cursor
+  cursor += ICON + STACK_GAP
+  return { pill, icon, label: cursor + text / 2 }
 }
 
 function point(cx: number, cy: number, radius: number, angle: number) {
@@ -70,7 +104,7 @@ function wedge(cx: number, cy: number, inner: number, outer: number, start: numb
 function Icon({ id, x, y }: { id: string; x: number; y: number }) {
   const pen = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
   return (
-    <svg x={x - 5} y={y - 5} width="10" height="10" viewBox="0 0 16 16" aria-hidden="true">
+    <svg className="wedge-icon" x={x} y={y} width={ICON} height={ICON} viewBox="0 0 16 16" aria-hidden="true">
       {id === 'today' ? <><circle {...pen} cx="8" cy="8" r="2.4" /><path {...pen} d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6" /></> : null}
       {id === 'approvals' ? <path {...pen} d="M4 2.5h8v11H4zM6 6h4M6 8.5h4M6 11h2" /> : null}
       {id === 'texting' ? <path {...pen} d="M3 3.5h10v7H6.2L3 13z" /> : null}
