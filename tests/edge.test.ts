@@ -28,9 +28,36 @@ describe('edge function', () => {
     expect(apiPath('/functions/v1/api/api/v1/ingest')).toBe('/api/v1/ingest')
     expect(apiPath('/functions/v1/api/api/v1/grok-ingest')).toBe('/api/v1/grok-ingest')
     expect(apiPath('/functions/v1/api/health')).toBe('/api/health')
+    expect(apiPath('/functions/v1/api/api/health')).toBe('/api/health')
+    expect(apiPath('/functions/v1/api/public/brand')).toBe('/api/public/brand')
+    expect(apiPath('/functions/v1/api/api/public/brand')).toBe('/api/public/brand')
+    expect(apiPath('/functions/v1/api/api/internal/tick')).toBe('/api/internal/tick')
+    expect(apiPath('/functions/v1/api/api/v1/sms/webhook')).toBe('/api/v1/sms/webhook')
     expect(apiPath('/api/health')).toBe('/api/health')
+    expect(apiPath('/api/api/health')).toBe('/api/health')
+    expect(apiPath('/api/public/brand')).toBe('/api/public/brand')
+    expect(apiPath('/api/api/public/brand')).toBe('/api/public/brand')
+    expect(apiPath('/api/internal/tick')).toBe('/api/internal/tick')
+    expect(apiPath('/api/api/internal/tick')).toBe('/api/internal/tick')
+    expect(apiPath('/api/v1/sms/webhook')).toBe('/api/v1/sms/webhook')
+    expect(apiPath('/api/api/v1/sms/webhook')).toBe('/api/v1/sms/webhook')
     expect(apiPath('/')).toBe('/api/health')
     expect(apiPath('/functions/v1/api')).toBe('/api/health')
+  })
+
+  it('serves health and brand for both incoming function prefixes', async () => {
+    delete process.env.DATABASE_URL
+    const { handleRequest } = await import('../supabase/functions/api/index.ts')
+    const host = 'https://ovgjektalommyjtvazty.supabase.co'
+    for (const path of ['/api/health', '/api/api/health', '/functions/v1/api/health', '/functions/v1/api/api/health']) {
+      const response = await handleRequest(new Request(`${host}${path}`))
+      expect(response.status, path).toBe(200)
+      expect(await response.json()).toMatchObject({ ok: true, service: 'talos' })
+    }
+    for (const path of ['/api/public/brand', '/api/api/public/brand', '/functions/v1/api/public/brand', '/functions/v1/api/api/public/brand']) {
+      const response = await handleRequest(new Request(`${host}${path}`))
+      expect(response.status, path).not.toBe(404)
+    }
   })
 
   it('allows the Pages origin and localhost, and answers a preflight', () => {

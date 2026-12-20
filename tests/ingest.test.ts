@@ -94,6 +94,7 @@ describe('ingest', () => {
 
   it('counts texts, appointments, and delivery failures together', async () => {
     world = await makeWorld()
+    const now = new Date('2026-12-01T15:00:00Z')
     const text = 'See you tomorrow.'
     await ingest(world.db, world.hermes, {
       request_id: 'q-1',
@@ -101,14 +102,14 @@ describe('ingest', () => {
         { type: 'rvltn_text_draft_ready', draft_id: 'q-text', client_id: world.clientId, thread_ref: 't', draft_text: text },
         { type: 'rvltn_appointment_proposed', proposal_id: 'q-appt', client_id: world.clientId, start: '2026-12-20T15:00:00-05:00', session_type: 'recovery' },
       ],
-    })
+    }, now)
     const draft = (await world.db.select().from(textDrafts).where(eq(textDrafts.draftKey, 'q-text')))[0]
     await world.db.update(textDrafts).set({ status: 'approved', sendState: 'failed', sendError: 'not_sent:gateway_rejected', finalText: text, finalHash: sha256Hex(text) }).where(eq(textDrafts.id, draft.id))
     await ingest(world.db, world.hermes, {
       request_id: 'q-2',
       events: [{ type: 'rvltn_text_draft_ready', draft_id: 'q-text-2', client_id: world.clientId, thread_ref: 't', draft_text: text }],
-    })
-    const queue = await loadQueue(world.db, world.tenantId, new Date('2026-12-01T15:00:00Z'))
+    }, now)
+    const queue = await loadQueue(world.db, world.tenantId, now)
     const families = queue.cards.map((card) => card.family).sort()
     expect(families).toEqual(['appointment', 'delivery', 'text'])
     expect(queue.badge).toBe(3)
