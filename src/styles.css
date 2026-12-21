@@ -407,6 +407,33 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid rgba(150, 
 .stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
 .stat .metric { font-size: 36px; }
 .people { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.roster { display: flex; flex-direction: column; gap: 22px; margin-top: 18px; }
+.roster-head, .roster-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 0 0 12px; padding: 0 2px 8px; border-bottom: 1px solid var(--line);
+}
+.roster-toggle {
+  width: 100%; min-height: 44px; margin: 0; padding: 10px 2px;
+  border: 0; border-bottom: 1px solid rgba(255, 176, 166, 0.4);
+  background: transparent; text-align: left;
+}
+.roster-block h3 {
+  margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase;
+}
+.roster-training h3 { color: #d8f6ff; text-shadow: 0 0 12px rgba(62, 224, 255, 0.28); }
+.roster-recovery h3 { color: #f3e2bc; text-shadow: 0 0 12px rgba(228, 177, 90, 0.22); }
+.roster-inactive h3 { color: #ffd0c8; }
+.roster-count {
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.14em; color: var(--gold);
+}
+.roster-caret {
+  width: 8px; height: 8px; flex: none; margin-right: 6px;
+  border-right: 1.5px solid var(--faint); border-bottom: 1.5px solid var(--faint);
+  transform: rotate(-45deg); transition: transform 0.15s ease;
+}
+.roster-toggle[aria-expanded="true"] .roster-caret { transform: rotate(45deg); }
+.roster-panel { margin-top: 12px; }
+.roster-empty { margin: 0; }
 .avatar {
   width: 46px; height: 46px; border-radius: 2px; display: grid; place-items: center; flex: none;
   border: 1px solid var(--ice-dim); font-family: var(--display); color: #e8f8ff; font-size: 18px;
