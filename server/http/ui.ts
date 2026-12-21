@@ -8,6 +8,7 @@ import { decide, undoApproval } from '../domain/approvals.ts'
 import { listChat, postChat } from '../domain/chat.ts'
 import { importWorkspace, type ImportPayload } from '../domain/import-data.ts'
 import { loadQueue } from '../domain/queue.ts'
+import { clinicBook, clinicDetail, setClinicShare, setPartnerPayout } from '../domain/clinic-orders.ts'
 import { botCards, clientDetail, clientList, clinicBoard, nidoPayload, numbersPayload, todayPayload, tradingPayload, watchPayload, weeklyPayload } from '../domain/read.ts'
 import { outreachBusiness } from '../domain/revenue.ts'
 import { audit, putSecret, secretIsSet } from '../domain/records.ts'
@@ -335,8 +336,42 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const who = await actor(db, c)
     if (isResponse(who)) return who
     const business = await outreachBusiness(db, who.user.tenantId)
-    if (!business) return c.json({ clinics: [], commissions: null, shares: null })
+    if (!business) return c.json({ clinics: [], commissions: null, shares: null, overview: null, partnerPayouts: null })
     return c.json({ business: { id: business.id, name: business.name }, ...(await clinicBoard(db, who.user.tenantId, business.id, new Date(), c.req.query('period'))) })
+  })
+
+  app.get('/api/ui/clinics/:id', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const detail = await clinicDetail(db, who.user.tenantId, c.req.param('id'))
+    if (!detail) return c.json({ ok: false, error: 'not_found' }, 404)
+    return c.json(detail)
+  })
+
+  app.patch('/api/ui/clinics/:id', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const body = await c.req.json().catch(() => null) as { shareGroupId?: string | null; split50?: boolean } | null
+    if (!body) return c.json({ ok: false, error: 'bad_body' }, 400)
+    const result = await setClinicShare(db, who.user.tenantId, c.req.param('id'), body)
+    if (!result.ok) return c.json(result, result.error === 'not_found' ? 404 : 400)
+    const detail = await clinicDetail(db, who.user.tenantId, c.req.param('id'))
+    return c.json(detail)
+  })
+
+  app.post('/api/ui/partner-payouts/:period', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const business = await outreachBusiness(db, who.user.tenantId)
+    if (!business) return c.json({ ok: false, error: 'no_business' }, 404)
+    const body = await c.req.json().catch(() => null) as { shareGroupId?: string; status?: string; amountCents?: number; note?: string | null } | null
+    const result = await setPartnerPayout(db, who.user.tenantId, business.id, c.req.param('period'), body ?? {})
+    if (!result.ok) return c.json(result, 400)
+    const book = await clinicBook(db, who.user.tenantId, business.id)
+    return c.json({ ok: true, partnerPayouts: book.partnerPayouts })
   })
 
   app.post('/api/ui/clinics/:id/touch', async (c) => {

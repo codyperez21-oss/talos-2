@@ -280,8 +280,8 @@ export async function weeklyReport(db: Db, principal: Principal, event: Record<s
   if (!/^\d{4}-\d{2}-\d{2}$/.test(weekOf)) return { kind: 'rejected', error: 'bad_week' }
   const summary = textField(event.summary, 8000)
   if (event.summary != null && summary == null) return { kind: 'rejected', error: 'bad_summary' }
-  const metrics = numberMap(event.metrics)
-  const prev = numberMap(event.prev_metrics ?? {})
+  const metrics = metricBag(event.metrics)
+  const prev = metricBag(event.prev_metrics ?? {})
   if (metrics === 'bad' || prev === 'bad') return { kind: 'rejected', error: 'bad_metrics' }
   const alerts: string[] = []
   const items = Array.isArray(event.action_items) ? event.action_items : []
@@ -369,15 +369,71 @@ function hasOrderKey(value: unknown): boolean {
   return false
 }
 
-function numberMap(value: unknown): Record<string, number> | null | 'bad' {
+function metricBag(value: unknown): Record<string, import('../schema.ts').WeeklyMetric> | null | 'bad' {
   if (value == null) return null
   const record = asRecord(value)
   if (!record) return 'bad'
-  const out: Record<string, number> = {}
+  const out: Record<string, import('../schema.ts').WeeklyMetric> = {}
   for (const [key, item] of Object.entries(record)) {
-    if (typeof item === 'number' && Number.isFinite(item)) out[key] = item
-    else if (typeof item === 'string' && item.trim() && Number.isFinite(Number(item))) out[key] = Number(item)
-    else return 'bad'
+    if (typeof item === 'number' && Number.isFinite(item)) { out[key] = item; continue }
+    if (typeof item === 'string' && item.trim() && Number.isFinite(Number(item))) { out[key] = Number(item); continue }
+    if (key === 'next_moves' || key === 'nextMoves') {
+      const moves = cleanStrings(item)
+      if (!moves) return 'bad'
+      out.next_moves = moves
+      continue
+    }
+    if (key === 'platforms') {
+      const platforms = cleanPlatforms(item)
+      if (!platforms) return 'bad'
+      out.platforms = platforms
+      continue
+    }
+    if (key === 'monetization') {
+      const nested = asRecord(item)
+      if (!nested) return 'bad'
+      const monetization: Record<string, number> = {}
+      for (const [name, child] of Object.entries(nested)) {
+        if (typeof child === 'number' && Number.isFinite(child)) monetization[name] = child
+        else if (typeof child === 'string' && child.trim() && Number.isFinite(Number(child))) monetization[name] = Number(child)
+        else return 'bad'
+      }
+      out.monetization = monetization
+      continue
+    }
+    return 'bad'
+  }
+  return out
+}
+
+function cleanStrings(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > 12) return null
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') return null
+    const text = item.trim().slice(0, 240)
+    if (!text) return null
+    out.push(text)
+  }
+  return out
+}
+
+function cleanPlatforms(value: unknown): { platform: string; handle?: string; followers: number; delta?: number; note?: string }[] | null {
+  if (!Array.isArray(value) || value.length > 12) return null
+  const out: { platform: string; handle?: string; followers: number; delta?: number; note?: string }[] = []
+  for (const item of value) {
+    const row = asRecord(item)
+    if (!row || typeof row.platform !== 'string' || !row.platform.trim()) return null
+    const followers = typeof row.followers === 'number' ? row.followers : Number(row.followers)
+    if (!Number.isFinite(followers)) return null
+    const platform: { platform: string; handle?: string; followers: number; delta?: number; note?: string } = {
+      platform: row.platform.trim().slice(0, 40),
+      followers,
+    }
+    if (typeof row.handle === 'string' && row.handle.trim()) platform.handle = row.handle.trim().slice(0, 80)
+    if (typeof row.delta === 'number' && Number.isFinite(row.delta)) platform.delta = row.delta
+    if (typeof row.note === 'string' && row.note.trim()) platform.note = row.note.trim().slice(0, 200)
+    out.push(platform)
   }
   return out
 }

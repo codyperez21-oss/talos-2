@@ -9,6 +9,7 @@ import { ClientPage } from './pages/Client'
 import { CalendarPage } from './pages/Calendar'
 import { Outreach } from './pages/Outreach'
 import { Clinics } from './pages/Clinics'
+import { ClinicPage } from './pages/Clinic'
 import { Weekly } from './pages/Weekly'
 import { Numbers } from './pages/Numbers'
 import { Trading } from './pages/Trading'
@@ -58,6 +59,7 @@ export function App() {
         <Route path="/calendar" element={<CalendarPage />} />
         <Route path="/outreach" element={<Outreach />} />
         <Route path="/clinics" element={<Clinics />} />
+        <Route path="/clinics/:id" element={<ClinicPage />} />
         <Route path="/weekly" element={<Weekly />} />
         <Route path="/numbers" element={<Numbers />} />
         <Route path="/trading" element={<Trading />} />

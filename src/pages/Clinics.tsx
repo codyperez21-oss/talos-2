@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, money } from '../lib/api'
 import { SharesView, type Shares } from '../components/Shares'
+import { ClinicOverview, PartnerPayoutCard, type Overview, type PartnerPayouts, type PayoutMonth } from '../components/ClinicMoney'
 
+type ShareGroup = { id: string; name: string; partnerLabel: string; partnerPercent: number }
 type Clinic = {
   id: string
   name: string
@@ -11,33 +14,68 @@ type Clinic = {
   overdue: boolean
   relationshipSummary: string | null
   contactName: string | null
+  shareGroup: ShareGroup | null
+  sales: {
+    grossCents: number
+    earnedCents: number
+    partnerCents: number
+    mineCents: number
+    orderCount: number
+    lastOrderDate: string | null
+    topMover: { product: string; qty: number; spendCents: number } | null
+  }
   revenue: { grossCents: number; commissionCents: number; mineCents: number; partnerCents: number; groupName: string | null } | null
 }
 type Payload = {
   clinics: Clinic[]
   commissions: { earned: number; paid: number; pending: number; orders: number } | null
   shares: Shares | null
+  overview: Overview | null
+  partnerPayouts: PartnerPayouts | null
 }
 
 export function Clinics() {
   const [period, setPeriod] = useState<string | null>(null)
   const [data, setData] = useState<Payload | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
   const load = (next = period) => api<Payload>(`/api/ui/clinics${next ? `?period=${encodeURIComponent(next)}` : ''}`).then(setData)
   useEffect(() => { load() }, [])
+  async function mark(row: PayoutMonth) {
+    const key = `${row.period}:${row.shareGroupId}`
+    setBusy(key)
+    try {
+      await api(`/api/ui/partner-payouts/${row.period}`, {
+        method: 'POST',
+        body: JSON.stringify({ shareGroupId: row.shareGroupId, status: row.status === 'paid' ? 'pending' : 'paid' }),
+      })
+      await load()
+    } finally {
+      setBusy(null)
+    }
+  }
   if (!data) return <section className="page"><p className="kicker">Relationships</p></section>
   return (
     <section className="page">
       <p className="kicker">Relationships</p>
       <h2 className="display">Clinics</h2>
-      {data.commissions ? <p className="muted">Earned {money(data.commissions.earned)} · paid {money(data.commissions.paid)} · pending {money(data.commissions.pending)} · {data.commissions.orders} orders this year.</p> : null}
+      {data.overview ? <ClinicOverview overview={data.overview} /> : null}
+      {data.partnerPayouts ? <PartnerPayoutCard payouts={data.partnerPayouts} busy={busy} onMark={mark} /> : null}
+      {data.commissions ? <p className="muted">Commission ledger this year {money(data.commissions.earned)} earned · {money(data.commissions.paid)} paid · {money(data.commissions.pending)} pending · {data.commissions.orders} orders.</p> : null}
       {data.shares ? <SharesView shares={data.shares} onPeriod={(next) => { setPeriod(next); load(next) }} /> : null}
-      <div className="list">
+      <div className="clinic-grid">
         {data.clinics.map((clinic) => (
           <article className="card" key={clinic.id}>
-            <h3>{clinic.name} {clinic.overdue ? <span className="pill hold">Overdue</span> : null}</h3>
+            <div className="row">
+              <h3><Link to={`/clinics/${clinic.id}`}>{clinic.name}</Link></h3>
+              {clinic.overdue ? <span className="pill hold">Overdue</span> : null}
+              {clinic.shareGroup ? <span className="chip split-badge">{clinic.shareGroup.partnerPercent}% Partner Split</span> : null}
+            </div>
             <p className="muted">{clinic.contactName} · {clinic.address} · every {clinic.cadenceDays} days{clinic.ageDays != null ? ` · last touch ${clinic.ageDays}d` : ''}</p>
             <p>{clinic.relationshipSummary}</p>
-            {clinic.revenue ? <p>Gross {money(clinic.revenue.grossCents)} · commission {money(clinic.revenue.commissionCents)} · mine {money(clinic.revenue.mineCents)}{clinic.revenue.partnerCents ? ` · partner ${money(clinic.revenue.partnerCents)}` : ''}{clinic.revenue.groupName ? ` · ${clinic.revenue.groupName}` : ''}</p> : null}
+            <p>Gross {money(clinic.sales.grossCents)} · commission {money(clinic.sales.earnedCents)} · partner {money(clinic.sales.partnerCents)} · yours {money(clinic.sales.mineCents)}</p>
+            <p className="muted">{clinic.sales.orderCount} orders{clinic.sales.lastOrderDate ? ` · last ${clinic.sales.lastOrderDate}` : ''}</p>
+            {clinic.sales.topMover ? <p>Top mover {clinic.sales.topMover.product} · {clinic.sales.topMover.qty} · {money(clinic.sales.topMover.spendCents)}</p> : <p className="muted">No line items yet.</p>}
+            {clinic.revenue ? <p className="muted">This month snapshot {money(clinic.revenue.grossCents)} gross · {money(clinic.revenue.commissionCents)} commission{clinic.revenue.groupName ? ` · ${clinic.revenue.groupName}` : ''}</p> : null}
             <button className="quiet" onClick={() => api(`/api/ui/clinics/${clinic.id}/touch`, { method: 'POST', body: JSON.stringify({ notes: 'Touched base.' }) }).then(() => load())}>Log a touch</button>
           </article>
         ))}

@@ -1,4 +1,4 @@
-import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex } from 'drizzle-orm/pg-core'
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' })
 
@@ -385,6 +385,7 @@ export const commissionOrders = pgTable('commission_orders', {
   orderNumber: text('order_number').notNull(),
   customer: text('customer').notNull(),
   orderDate: text('order_date'),
+  source: text('source').notNull().default('path'),
   commissionStatus: text('commission_status'),
   orderStatus: text('order_status'),
   orderTotalCents: integer('order_total_cents').notNull().default(0),
@@ -393,6 +394,49 @@ export const commissionOrders = pgTable('commission_orders', {
   pendingCents: integer('pending_cents').notNull().default(0),
   createdAt: ts('created_at').notNull().defaultNow(),
 }, (t) => [uniqueIndex('commission_order').on(t.tenantId, t.orderNumber)])
+
+export const commissionOrderItems = pgTable('commission_order_items', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').notNull(),
+  businessId: text('business_id').notNull(),
+  orderId: text('order_id').notNull(),
+  clinicId: text('clinic_id'),
+  source: text('source').notNull().default('path'),
+  product: text('product').notNull(),
+  sku: text('sku'),
+  qty: integer('qty').notNull().default(1),
+  unitPriceCents: integer('unit_price_cents').notNull().default(0),
+  discountCents: integer('discount_cents').notNull().default(0),
+  lineTotalCents: integer('line_total_cents').notNull().default(0),
+  createdAt: ts('created_at').notNull().defaultNow(),
+}, (t) => [
+  index('commission_order_items_clinic').on(t.tenantId, t.businessId, t.clinicId),
+  index('commission_order_items_order').on(t.orderId),
+])
+
+export const partnerPayouts = pgTable('partner_payouts', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').notNull(),
+  businessId: text('business_id').notNull(),
+  shareGroupId: text('share_group_id').notNull(),
+  period: text('period').notNull(),
+  amountCents: integer('amount_cents').notNull().default(0),
+  status: text('status').notNull().default('pending'),
+  paidAt: ts('paid_at'),
+  note: text('note'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+}, (t) => [unique('partner_payout_period').on(t.tenantId, t.businessId, t.shareGroupId, t.period)])
+
+export type PlatformMetric = {
+  platform: string
+  handle?: string
+  followers: number
+  delta?: number
+  note?: string
+}
+
+export type WeeklyMetric = number | string | string[] | Record<string, number> | PlatformMetric[]
 
 export const commissionAliases = pgTable('commission_aliases', {
   id: text('id').primaryKey(),
@@ -527,8 +571,8 @@ export const weeklyReports = pgTable('weekly_reports', {
   weekOf: text('week_of').notNull(),
   title: text('title').notNull().default(''),
   summary: text('summary').notNull().default(''),
-  metrics: jsonb('metrics').$type<Record<string, number>>().notNull().default({}),
-  prevMetrics: jsonb('prev_metrics').$type<Record<string, number>>().notNull().default({}),
+  metrics: jsonb('metrics').$type<Record<string, WeeklyMetric>>().notNull().default({}),
+  prevMetrics: jsonb('prev_metrics').$type<Record<string, WeeklyMetric>>().notNull().default({}),
   series: jsonb('series').$type<{ label: string; points: { date: string; value: number }[] }[]>().notNull().default([]),
   links: jsonb('links').$type<{ label: string; url: string }[]>().notNull().default([]),
   upcoming: jsonb('upcoming').$type<{ at: string; label: string }[]>().notNull().default([]),

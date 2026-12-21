@@ -13,6 +13,17 @@ export function loadMigrationSql(): string {
   return migrationSql
 }
 
+export function loadClinicOrdersSql(): string {
+  const candidates = [
+    fileURLToPath(new URL('./migrations/0003_clinic_orders.sql', import.meta.url)),
+    'server/migrations/0003_clinic_orders.sql',
+  ]
+  for (const path of candidates) {
+    if (existsSync(path)) return readFileSync(path, 'utf8')
+  }
+  throw new Error('Missing clinic order migration')
+}
+
 export function splitSql(sqlText: string): string[] {
   return sqlText
     .split(/--> statement-breakpoint/g)

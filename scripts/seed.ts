@@ -6,11 +6,12 @@ import { getDatabase, migrate } from '../server/db'
 import { id, isDemoBuild, isProd, mintApiKey, sha256Hex } from '../server/lib'
 import {
   actionItems, apiKeys, appointmentProposals, blockedAddresses, botMessages, bots, briefs, businesses,
-  clientNotes, clients, clinicTouchpoints, clinics, commissionOrders, draftRecipients, gatewayStatus,
+  clientNotes, clients, clinicTouchpoints, clinics, commissionOrderItems, commissionOrders, draftRecipients, gatewayStatus,
   leads, nidoItems, nidoLog, packages, payments, practiceSessions, quotes, smsLedger, socialBatches,
   socialItems, tenants, textDrafts, tradingSnapshots, users, watchBriefs, watchItems, weeklyReports,
-  outreachBatches, outreachDrafts, revenueShareGroups, revenueSnapshots,
+  outreachBatches, outreachDrafts, partnerPayouts, revenueShareGroups, revenueSnapshots,
 } from '../server/schema'
+import type { WeeklyMetric } from '../server/schema'
 
 const EMAIL = 'cody@example.com'
 
@@ -61,6 +62,8 @@ async function refreshDemoCopy(db: Db, tenantId: string) {
   for (const row of BOT_COPY) {
     await db.update(bots).set({ displayName: row.name, epithet: row.epithet }).where(and(eq(bots.tenantId, tenantId), eq(bots.slug, row.slug)))
   }
+  await ensureDemoClinicOrders(db, tenantId)
+  await ensureDemoNumberStories(db, tenantId)
 }
 
 export async function seed(db: Db): Promise<{ created: boolean }> {
@@ -226,7 +229,7 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
     { id: clinicC, tenantId, businessId: outreachId, externalId: 'demo-clinic-ridge', name: 'Ridge Therapy', contactName: 'Desk', address: 'Macon', cadenceDays: 21, status: 'active', relationshipSummary: 'A small clinic with no partner on the commission.', lastTouchAt: now.minus({ days: 9 }).toJSDate() },
   ])
   await db.insert(clinicTouchpoints).values({ id: id(), tenantId, clinicId: clinicA, happenedOn: now.minus({ days: 4 }).toISODate() ?? '2026-12-11', notes: 'Dropped off cards. They asked for the evening sheet.', source: 'manual' })
-  await db.insert(commissionOrders).values({ id: id(), tenantId, businessId: outreachId, clinicId: clinicA, orderNumber: 'DEMO-1008', customer: 'Walk-in referral', orderDate: now.toISODate(), commissionStatus: 'pending', orderStatus: 'paid', orderTotalCents: 18000, earnedCents: 2700, paidCents: 0, pendingCents: 2700 })
+  await db.insert(commissionOrders).values({ id: id(), tenantId, businessId: outreachId, clinicId: clinicA, orderNumber: 'DEMO-1008', customer: 'Walk-in referral', orderDate: now.toISODate(), source: 'path', commissionStatus: 'pending', orderStatus: 'paid', orderTotalCents: 18000, earnedCents: 2700, paidCents: 0, pendingCents: 2700 })
   const month = now.toFormat('yyyy-MM')
   const prevMonth = now.minus({ months: 1 }).toFormat('yyyy-MM')
   const snapshot = (clinicId: string, source: string, period: string, gross: number, commission: number, asOf: Date) => ({
@@ -249,11 +252,13 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
     { id: id(), batchId: socialIdBatch, tenantId, itemNo: 2, platform: 'instagram', action: 'follow', targetHandle: '@example.studio', draftText: '', draftHash: sha256Hex('') },
   ])
 
-  const report = async (slug: string, businessId: string, title: string, summary: string, metrics: Record<string, number>, prev: Record<string, number>) => {
+  const report = async (slug: string, businessId: string, title: string, summary: string, metrics: Record<string, WeeklyMetric>, prev: Record<string, WeeklyMetric>) => {
     const reportId = id()
+    const numeric = Object.fromEntries(Object.entries(metrics).filter((entry): entry is [string, number] => typeof entry[1] === 'number'))
+    const prevNumeric = Object.fromEntries(Object.entries(prev).filter((entry): entry is [string, number] => typeof entry[1] === 'number'))
     await db.insert(weeklyReports).values({
       id: reportId, tenantId, businessId, botSlug: slug, weekOf, title, summary, metrics, prevMetrics: prev,
-      series: Object.keys(metrics).map((label) => ({ label, points: [{ date: prevWeek, value: prev[label] ?? 0 }, { date: weekOf, value: metrics[label] }] })),
+      series: Object.keys(numeric).map((label) => ({ label, points: [{ date: prevWeek, value: prevNumeric[label] ?? 0 }, { date: weekOf, value: numeric[label] ?? 0 }] })),
       upcoming: [{ at: now.plus({ days: 2 }).toISO() ?? '', label: 'Next check-in' }],
     })
     await db.insert(weeklyReports).values({
@@ -263,8 +268,27 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
   }
   await report('chiron', practiceId, 'Sessions', 'Three people on the books, one balance still open, one day-after note waiting.', { Sessions: 6, Revenue: 1200 }, { Sessions: 4, Revenue: 800 })
   const apolloReport = await report('apollo', outreachId, 'Clinics', 'Two clinics are hot enough to need you. The Tuesday batch is waiting.', { Emails: 40, Replies: 6 }, { Emails: 28, Replies: 3 })
-  await report('pheme', socialId, 'Social', 'The Thursday batch is short and ready.', { Posts: 8, Saves: 120 }, { Posts: 6, Saves: 90 })
-  await report('endeavour', channelId, 'Channel', 'A draft outline is the only thing moving this week.', { Views: 2400, WatchHours: 180 }, { Views: 2100, WatchHours: 160 })
+  await report('pheme', socialId, 'Social', 'The Thursday batch is short and ready.', {
+    Posts: 8,
+    Saves: 120,
+    platforms: [
+      { platform: 'Instagram', handle: '@rvltn', followers: 1840, delta: 36 },
+      { platform: 'LinkedIn', handle: 'RVLTN', followers: 620, delta: 12 },
+      { platform: 'TikTok', handle: '@rvltn', followers: 2400, delta: -8 },
+      { platform: 'Threads', handle: '@rvltn', followers: 410, delta: 5 },
+      { platform: 'X', handle: '@rvltn', followers: 980, delta: 2, note: 'Quiet week' },
+    ],
+    next_moves: ['Reply to the three clinic comments from Thursday.', 'Post the session clip on TikTok before Friday.'],
+  }, { Posts: 6, Saves: 90 })
+  await report('endeavour', channelId, 'Channel', 'A draft outline is the only thing moving this week.', {
+    Views: 2400,
+    Subscribers: 640,
+    WatchHours: 180,
+    PublicVideos: 42,
+    watch_hours_365d: 2100,
+    shorts_views_90d: 1_200_000,
+    next_moves: ['Cut the filing-week short this Thursday.', 'Pin the explainer on the channel home.'],
+  }, { Views: 2100, WatchHours: 160, Subscribers: 610, PublicVideos: 41 })
   await report('hermes', practiceId, 'Week', 'The queue is real. Nothing in it is a guess.', { OpenItems: 8 }, { OpenItems: 5 })
   await db.insert(actionItems).values({
     id: id(), tenantId, businessId: outreachId, reportId: apolloReport, itemKey: 'call-ready', sourceBot: 'apollo', weekOf,
@@ -302,7 +326,130 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
     createdAt: now.minus({ minutes: 40 }).toJSDate(), updatedAt: now.minus({ minutes: 39 }).toJSDate(),
   })
   await db.insert(gatewayStatus).values({ tenantId, mode: 'stub', serverStatus: 'pass', deviceStatus: 'demo', detail: 'Demo gateway. No phone is connected.', checkedAt: now.toJSDate() })
+  await ensureDemoClinicOrders(db, tenantId)
   return { created: true }
+}
+
+async function ensureDemoClinicOrders(db: Db, tenantId: string) {
+  const now = DateTime.now().setZone('America/New_York')
+  const biz = (await db.select().from(businesses).where(and(eq(businesses.tenantId, tenantId), eq(businesses.slug, 'replete'))))[0]
+  if (!biz) return
+  const clinicRows = await db.select().from(clinics).where(eq(clinics.businessId, biz.id))
+  const byExternal = new Map(clinicRows.map((row) => [row.externalId, row]))
+  const day = (ago: number) => now.minus({ days: ago }).toISODate() ?? '2026-10-01'
+  const specs: {
+    orderNumber: string
+    externalId: string
+    source: string
+    orderDate: string
+    customer: string
+    commissionStatus: string
+    orderStatus: string
+    orderTotalCents: number
+    earnedCents: number
+    paidCents: number
+    pendingCents: number
+    items: { product: string; sku: string; qty: number; unitPriceCents: number; lineTotalCents: number }[]
+  }[] = [
+    {
+      orderNumber: 'DEMO-1008', externalId: 'demo-clinic-lumen', source: 'path', orderDate: day(0), customer: 'Walk-in referral',
+      commissionStatus: 'pending', orderStatus: 'paid', orderTotalCents: 18000, earnedCents: 2700, paidCents: 0, pendingCents: 2700,
+      items: [
+        { product: 'Recovery cream', sku: 'RC-8', qty: 2, unitPriceCents: 6000, lineTotalCents: 12000 },
+        { product: 'Kinesiology tape', sku: 'KT-2', qty: 1, unitPriceCents: 6000, lineTotalCents: 6000 },
+      ],
+    },
+    {
+      orderNumber: 'DEMO-2044', externalId: 'demo-clinic-lumen', source: 'everest', orderDate: day(40), customer: 'Lumen Physical',
+      commissionStatus: 'paid', orderStatus: 'paid', orderTotalCents: 40000, earnedCents: 8000, paidCents: 8000, pendingCents: 0,
+      items: [
+        { product: 'Recovery cream', sku: 'RC-8', qty: 4, unitPriceCents: 6000, lineTotalCents: 24000 },
+        { product: 'Clinic wipes', sku: 'CW-1', qty: 8, unitPriceCents: 2000, lineTotalCents: 16000 },
+      ],
+    },
+    {
+      orderNumber: 'DEMO-1880', externalId: 'demo-clinic-lumen', source: 'path', orderDate: day(75), customer: 'Lumen Physical',
+      commissionStatus: 'paid', orderStatus: 'paid', orderTotalCents: 22000, earnedCents: 4400, paidCents: 4400, pendingCents: 0,
+      items: [{ product: 'Recovery cream', sku: 'RC-8', qty: 3, unitPriceCents: 6000, lineTotalCents: 18000 }],
+    },
+    {
+      orderNumber: 'DEMO-3102', externalId: 'demo-clinic-west', source: 'everest', orderDate: day(50), customer: 'West End Clinic',
+      commissionStatus: 'pending', orderStatus: 'open', orderTotalCents: 9000, earnedCents: 1800, paidCents: 0, pendingCents: 1800,
+      items: [{ product: 'Compression sleeve', sku: 'CS-4', qty: 3, unitPriceCents: 3000, lineTotalCents: 9000 }],
+    },
+    {
+      orderNumber: 'DEMO-4401', externalId: 'demo-clinic-ridge', source: 'path', orderDate: day(6), customer: 'Ridge Therapy',
+      commissionStatus: 'paid', orderStatus: 'paid', orderTotalCents: 7000, earnedCents: 1400, paidCents: 1400, pendingCents: 0,
+      items: [
+        { product: 'Balance tape', sku: 'BT-1', qty: 2, unitPriceCents: 2500, lineTotalCents: 5000 },
+        { product: 'Clinic wipes', sku: 'CW-1', qty: 1, unitPriceCents: 2000, lineTotalCents: 2000 },
+      ],
+    },
+  ]
+  for (const spec of specs) {
+    const clinic = byExternal.get(spec.externalId)
+    if (!clinic) continue
+    const existing = (await db.select().from(commissionOrders).where(and(eq(commissionOrders.tenantId, tenantId), eq(commissionOrders.orderNumber, spec.orderNumber))))[0]
+    const orderId = existing?.id ?? id()
+    if (!existing) {
+      await db.insert(commissionOrders).values({
+        id: orderId, tenantId, businessId: biz.id, clinicId: clinic.id, orderNumber: spec.orderNumber, customer: spec.customer,
+        orderDate: spec.orderDate, source: spec.source, commissionStatus: spec.commissionStatus, orderStatus: spec.orderStatus,
+        orderTotalCents: spec.orderTotalCents, earnedCents: spec.earnedCents, paidCents: spec.paidCents, pendingCents: spec.pendingCents,
+      })
+    }
+    const lines = await db.select().from(commissionOrderItems).where(eq(commissionOrderItems.orderId, orderId))
+    if (lines.length) continue
+    await db.insert(commissionOrderItems).values(spec.items.map((item) => ({
+      id: id(), tenantId, businessId: biz.id, orderId, clinicId: clinic.id, source: spec.source, ...item,
+    })))
+  }
+  const coast = (await db.select().from(revenueShareGroups).where(and(eq(revenueShareGroups.businessId, biz.id), eq(revenueShareGroups.name, 'Coast'))))[0]
+  if (!coast) return
+  const period = now.minus({ days: 75 }).toFormat('yyyy-MM')
+  const marked = (await db.select().from(partnerPayouts).where(and(eq(partnerPayouts.tenantId, tenantId), eq(partnerPayouts.shareGroupId, coast.id), eq(partnerPayouts.period, period))))[0]
+  if (!marked) {
+    await db.insert(partnerPayouts).values({
+      id: id(), tenantId, businessId: biz.id, shareGroupId: coast.id, period, amountCents: 0, status: 'paid', paidAt: now.toJSDate(), note: 'Paid by transfer',
+    })
+  }
+}
+
+async function ensureDemoNumberStories(db: Db, tenantId: string) {
+  const rows = await db.select().from(weeklyReports).where(eq(weeklyReports.tenantId, tenantId))
+  const businessesRows = await db.select().from(businesses).where(eq(businesses.tenantId, tenantId))
+  const social = businessesRows.find((row) => row.slug === 'social')
+  const docket = businessesRows.find((row) => row.slug === 'docket')
+  const latest = (businessId: string | undefined) => rows.filter((row) => row.businessId === businessId).sort((a, b) => b.weekOf.localeCompare(a.weekOf))[0]
+  const socialReport = latest(social?.id)
+  if (socialReport && !Array.isArray(socialReport.metrics.platforms)) {
+    await db.update(weeklyReports).set({
+      metrics: {
+        ...socialReport.metrics,
+        platforms: [
+          { platform: 'Instagram', handle: '@rvltn', followers: 1840, delta: 36 },
+          { platform: 'LinkedIn', handle: 'RVLTN', followers: 620, delta: 12 },
+          { platform: 'TikTok', handle: '@rvltn', followers: 2400, delta: -8 },
+          { platform: 'Threads', handle: '@rvltn', followers: 410, delta: 5 },
+          { platform: 'X', handle: '@rvltn', followers: 980, delta: 2, note: 'Quiet week' },
+        ],
+        next_moves: ['Reply to the three clinic comments from Thursday.', 'Post the session clip on TikTok before Friday.'],
+      },
+    }).where(eq(weeklyReports.id, socialReport.id))
+  }
+  const channelReport = latest(docket?.id)
+  if (channelReport && channelReport.metrics.Subscribers == null && channelReport.metrics.subscribers == null) {
+    await db.update(weeklyReports).set({
+      metrics: {
+        ...channelReport.metrics,
+        Subscribers: 640,
+        PublicVideos: 42,
+        watch_hours_365d: 2100,
+        shorts_views_90d: 1_200_000,
+        next_moves: ['Cut the filing-week short this Thursday.', 'Pin the explainer on the channel home.'],
+      },
+    }).where(eq(weeklyReports.id, channelReport.id))
+  }
 }
 
 const invoked = typeof process !== 'undefined' && Array.isArray(process.argv) && process.argv.some((arg) => /(?:^|[\\/])seed(?:\.ts)?$/.test(arg))

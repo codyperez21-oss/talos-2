@@ -5,10 +5,12 @@ import { quoteForDay } from '../../shared/quote.ts'
 import { civilDate, greetingFor, iso } from '../lib.ts'
 import {
   actionItems, bots, briefs, briefDismissals, businesses, clientNotes, clients, clinics,
-  clinicTouchpoints, commissionOrders, gatewayStatus, leads, nidoItems, nidoLog, packages, payments, practiceSessions,
+  clinicTouchpoints, gatewayStatus, leads, nidoItems, nidoLog, packages, payments, practiceSessions,
   quotes, tenants, tradingSnapshots, users, watchBriefs, watchItems, weeklyReports,
 } from '../schema.ts'
 import { loadQueue } from './queue.ts'
+import { clinicBook } from './clinic-orders.ts'
+import { channelStory, numericMetrics, socialStory } from './numbers-story.ts'
 import { revenueBoard } from './revenue.ts'
 import { secretIsSet } from './records.ts'
 
@@ -118,7 +120,7 @@ export async function weeklyPayload(db: Db, tenantId: string, week: string | nul
     return {
       slug: bot.slug, name: bot.displayName, glyph: bot.glyph, hue: bot.hue, epithet: bot.epithet, role: bot.roleLabel,
       coordinator: bot.coordinator, missing: !report, title: report?.title ?? '', summary: report?.summary ?? '',
-      metrics: report?.metrics ?? {}, prev: report?.prevMetrics ?? {}, series: report?.series ?? [],
+      metrics: numericMetrics(report?.metrics), prev: numericMetrics(report?.prevMetrics), series: report?.series ?? [],
       links: report?.links ?? [], upcoming: report?.upcoming ?? [],
       items: items.filter((item) => item.sourceBot === bot.slug).map((item) => ({
         id: item.id, text: item.text, kind: item.kind, decision: item.decision, status: item.status, statusNote: item.statusNote, options: item.options,
@@ -151,17 +153,28 @@ export async function numbersPayload(db: Db, tenantId: string, now = new Date(),
     const related = reports.filter((row) => row.businessId === biz.id).sort((a, b) => a.weekOf.localeCompare(b.weekOf))
     const latest = related[related.length - 1]
     if (latest) {
-      for (const [label, value] of Object.entries(latest.metrics)) {
-        const points = related.map((row) => ({ date: row.weekOf, value: row.metrics[label] ?? 0 }))
-        metrics.push({ label, value, prev: latest.prevMetrics[label], points })
+      for (const [label, value] of Object.entries(numericMetrics(latest.metrics))) {
+        if (['watch_hours_365d', 'shorts_views_90d'].includes(label.toLowerCase())) continue
+        const points = related.map((row) => ({ date: row.weekOf, value: numericMetrics(row.metrics)[label] ?? 0 }))
+        const previous = numericMetrics(latest.prevMetrics)[label]
+        metrics.push({ label, value, prev: previous, points })
       }
     }
-    if (!metrics.length && (biz.kind === 'trading' || biz.kind === 'venture')) continue
-    cards.push({ id: biz.id, slug: biz.slug, name: biz.name, glyph: biz.glyph, hue: biz.hue, kind: biz.kind, metrics })
+    if (!metrics.length && !latest && (biz.kind === 'trading' || biz.kind === 'venture')) continue
+    cards.push({
+      id: biz.id, slug: biz.slug, name: biz.name, glyph: biz.glyph, hue: biz.hue, kind: biz.kind, metrics,
+      channel: channelStory(biz, latest?.metrics),
+      social: socialStory(biz, latest?.metrics),
+    })
   }
   const outreach = bizRows.filter((biz) => biz.kind === 'outreach').sort((a, b) => a.sortOrder - b.sortOrder)[0]
   const shares = outreach ? (await revenueBoard(db, tenantId, outreach.id, now, period)).shares : null
-  return { businesses: cards, shares }
+  const book = outreach ? await clinicBook(db, tenantId, outreach.id, now) : null
+  return {
+    businesses: cards,
+    shares,
+    clinicTotals: book ? { overview: book.overview, partnerPayouts: book.partnerPayouts } : null,
+  }
 }
 
 export async function tradingPayload(db: Db, tenantId: string, now = new Date()) {
@@ -209,14 +222,13 @@ export async function botCards(db: Db, tenantId: string, now = new Date()) {
 }
 
 export async function clinicBoard(db: Db, tenantId: string, businessId: string, now = new Date(), period?: string | null) {
-  const rows = await db.select().from(clinics).where(and(eq(clinics.tenantId, tenantId), eq(clinics.businessId, businessId)))
+  const book = await clinicBook(db, tenantId, businessId, now)
   const touches = await db.select().from(clinicTouchpoints).where(eq(clinicTouchpoints.tenantId, tenantId))
-  const orders = await db.select().from(commissionOrders).where(eq(commissionOrders.businessId, businessId))
   const revenue = await revenueBoard(db, tenantId, businessId, now, period)
   const year = String(now.getFullYear())
-  const ytd = orders.filter((row) => (row.orderDate ?? '').startsWith(year))
+  const ytd = book.orders.filter((row) => (row.orderDate ?? '').startsWith(year))
   return {
-    clinics: rows.map((clinic) => {
+    clinics: book.clinics.map((clinic) => {
       const history = touches.filter((row) => row.clinicId === clinic.id).sort((a, b) => b.happenedOn.localeCompare(a.happenedOn))
       const last = clinic.lastTouchAt
       const age = last ? Math.floor((now.getTime() - last.getTime()) / 86400000) : null
@@ -237,6 +249,8 @@ export async function clinicBoard(db: Db, tenantId: string, businessId: string, 
       orders: ytd.length,
     },
     shares: revenue.shares,
+    overview: book.overview,
+    partnerPayouts: book.partnerPayouts,
   }
 }
 
