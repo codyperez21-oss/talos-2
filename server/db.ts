@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import * as schema from './schema.ts'
 import type { PgliteDatabase } from 'drizzle-orm/pglite'
 import { revenueMigrationSql } from './migrationRevenue.ts'
-import { loadClinicOrdersSql, loadMigrationSql, splitSql } from './sql.ts'
+import { loadClinicOrdersSql, loadMigrationSql, loadPracticeDeskSql, splitSql } from './sql.ts'
 import { readRuntimeEnv } from './runtime-env.ts'
 
 export type Db = PgliteDatabase<typeof schema>
@@ -94,6 +94,7 @@ const MIGRATIONS = [
   { version: '0001', load: () => loadMigrationSql() },
   { version: '0002', load: () => revenueMigrationSql },
   { version: '0003', load: () => loadClinicOrdersSql() },
+  { version: '0004', load: () => loadPracticeDeskSql() },
 ] as const
 
 export async function migrate(database: Database): Promise<void> {

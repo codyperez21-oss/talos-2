@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import { Mark } from '../components/Mark'
+import { DocumentList } from '../components/DocumentList'
 
 type Payload = { name: string; glyph: string; phase: string; categories: { category: string; items: { id: string; text: string; status: string }[] }[]; log: { id: string; date: string; contact: string | null; notes: string }[] } | null
 
@@ -30,6 +31,7 @@ export function Nido() {
       </div>
       <h3>Log</h3>
       {data.log.map((entry) => <p key={entry.id}>{entry.date} · {entry.contact} · {entry.notes}</p>)}
+      <DocumentList bucket="nido" title="Project documents" />
     </section>
   )
 }

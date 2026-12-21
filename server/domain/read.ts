@@ -5,7 +5,7 @@ import { quoteForDay } from '../../shared/quote.ts'
 import { civilDate, greetingFor, iso } from '../lib.ts'
 import {
   actionItems, bots, briefs, briefDismissals, businesses, clientNotes, clients, clinics,
-  clinicTouchpoints, gatewayStatus, leads, nidoItems, nidoLog, packages, payments, practiceSessions,
+  clinicTouchpoints, documents, gatewayStatus, leads, nidoItems, nidoLog, packages, payments, practiceSessions,
   quotes, tenants, tradingSnapshots, users, watchBriefs, watchItems, weeklyReports,
 } from '../schema.ts'
 import { loadQueue } from './queue.ts'
@@ -94,6 +94,7 @@ export async function clientDetail(db: Db, tenantId: string, clientId: string) {
   const packs = await db.select().from(packages).where(eq(packages.clientId, clientId))
   const sessions = await db.select().from(practiceSessions).where(eq(practiceSessions.clientId, clientId)).orderBy(desc(practiceSessions.startsAt))
   const owed = await db.select().from(payments).where(eq(payments.clientId, clientId))
+  const docs = await db.select().from(documents).where(and(eq(documents.tenantId, tenantId), eq(documents.ownerId, clientId)))
   const business = (await db.select().from(businesses).where(eq(businesses.id, client.businessId)))[0]
   return {
     client: { ...client, createdAt: client.createdAt.toISOString(), updatedAt: client.updatedAt.toISOString() },
@@ -102,6 +103,9 @@ export async function clientDetail(db: Db, tenantId: string, clientId: string) {
     packages: packs.map((row) => ({ ...row, left: row.sessionsPurchased - row.sessionsUsed })),
     sessions: sessions.map((row) => ({ ...row, startsAt: row.startsAt.toISOString(), endsAt: iso(row.endsAt) })),
     payments: owed.map((row) => ({ ...row, owedCents: row.amountCents - row.paidCents })),
+    documents: docs.map((row) => ({
+      id: row.id, bucket: row.bucket, category: row.category, fileName: row.fileName, mime: row.mime, byteSize: row.byteSize, createdAt: row.createdAt.toISOString(),
+    })),
   }
 }
 

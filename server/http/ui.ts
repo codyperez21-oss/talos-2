@@ -7,6 +7,7 @@ import { readRuntimeEnv } from '../runtime-env.ts'
 import { decide, undoApproval } from '../domain/approvals.ts'
 import { listChat, postChat } from '../domain/chat.ts'
 import { importWorkspace, type ImportPayload } from '../domain/import-data.ts'
+import { DOCUMENT_BUCKETS, listDocuments, openDocument, removeDocument, saveDocument, type DocumentBucket } from '../domain/documents.ts'
 import { loadQueue } from '../domain/queue.ts'
 import { clinicBook, clinicDetail, setClinicShare, setPartnerPayout } from '../domain/clinic-orders.ts'
 import { botCards, clientDetail, clientList, clinicBoard, nidoPayload, numbersPayload, todayPayload, tradingPayload, watchPayload, weeklyPayload } from '../domain/read.ts'
@@ -14,7 +15,7 @@ import { outreachBusiness } from '../domain/revenue.ts'
 import { audit, putSecret, secretIsSet } from '../domain/records.ts'
 import { reopenLead } from '../domain/ingest-outreach.ts'
 import { releaseDue, sendOperatorTest } from '../domain/sms.ts'
-import { apiKeys, appointmentProposals, blockedAddresses, bots, briefDismissals, businesses, clientNotes, clients, clinics, clinicTouchpoints, gatewayStatus, leads, nidoItems, outreachBatches, outreachDrafts, packages, payments, practiceSessions, pushSubscriptions, tenants } from '../schema.ts'
+import { apiKeys, appointmentProposals, blockedAddresses, bots, briefDismissals, businesses, clientNotes, clients, clinics, clinicTouchpoints, gatewayStatus, leads, nidoItems, outreachBatches, outreachDrafts, packages, payments, practiceSessions, pushSubscriptions, tenants, textDrafts } from '../schema.ts'
 import { MemoryGateway } from '../domain/gateway.ts'
 import { csrfOk, currentUser, gatewayFor } from './context.ts'
 
@@ -30,6 +31,25 @@ async function actor(db: Db, c: Context, allowLocked = false): Promise<Actor | R
 
 function isResponse(value: Actor | Response): value is Response {
   return value instanceof Response
+}
+
+function sessionStatus(value: unknown): string | null {
+  if (value === 'completed' || value === 'scheduled' || value === 'canceled' || value === 'no_show') return value
+  if (value === 'cancelled') return 'canceled'
+  return null
+}
+
+async function shiftUsed(db: Db, packageId: string | null, delta: number) {
+  if (!packageId || !delta) return
+  const pack = (await db.select().from(packages).where(eq(packages.id, packageId)))[0]
+  if (!pack) return
+  await db.update(packages).set({ sessionsUsed: Math.max(0, pack.sessionsUsed + delta) }).where(eq(packages.id, pack.id))
+}
+
+async function ownedPackage(db: Db, clientId: string, packageId: string | null) {
+  if (!packageId) return null
+  const pack = (await db.select().from(packages).where(and(eq(packages.id, packageId), eq(packages.clientId, clientId))))[0]
+  return pack?.id ?? null
 }
 
 async function practiceBusiness(db: Db, tenantId: string, slug?: string | null) {
@@ -160,6 +180,8 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const business = await practiceBusiness(db, who.user.tenantId, typeof body?.business === 'string' ? body.business : null)
     const name = typeof body?.name === 'string' ? body.name.trim() : ''
     if (!business || !name || name.length > 120) return c.json({ ok: false, error: 'bad_body' }, 400)
+    const note = typeof body?.note === 'string' ? body.note.trim() : ''
+    if (note && (note.length > 2000 || containsContact(note))) return c.json({ ok: false, error: 'bad_text' }, 400)
     const clientId = id()
     await db.insert(clients).values({
       id: clientId, tenantId: who.user.tenantId, businessId: business.id, name,
@@ -169,6 +191,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
       clientType: body?.clientType === 'training' ? 'training' : 'recovery',
       billingMode: body?.billingMode === 'per_session' ? 'per_session' : 'package',
     })
+    if (note) await db.insert(clientNotes).values({ id: id(), tenantId: who.user.tenantId, clientId, body: note })
     return c.json({ ok: true, id: clientId })
   })
 
@@ -195,6 +218,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
       address: typeof body.address === 'string' ? body.address.slice(0, 240) : existing.address,
       status: body.status === 'inactive' ? 'inactive' : body.status === 'active' ? 'active' : existing.status,
       clientType: body.clientType === 'training' || body.clientType === 'recovery' ? body.clientType : existing.clientType,
+      billingMode: body.billingMode === 'per_session' ? 'per_session' : body.billingMode === 'package' ? 'package' : existing.billingMode,
       statusSummary: typeof body.statusSummary === 'string' ? body.statusSummary.slice(0, 280) : existing.statusSummary,
       updatedAt: new Date(),
     }).where(eq(clients.id, existing.id))
@@ -222,13 +246,34 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const client = body?.clientId ? (await db.select().from(clients).where(and(eq(clients.id, String(body.clientId)), eq(clients.tenantId, who.user.tenantId))))[0] : null
     const purchased = Number(body?.sessionsPurchased)
     if (!client || !Number.isInteger(purchased) || purchased < 1) return c.json({ ok: false, error: 'bad_body' }, 400)
+    const label = typeof body?.name === 'string' ? body.name.trim().slice(0, 80) : ''
+    const notes = typeof body?.notes === 'string' ? body.notes.trim().slice(0, 500) : ''
+    const note = [label && label !== 'training' && label !== 'recovery' ? label : '', notes].filter(Boolean).join(' — ') || null
+    const packageId = id()
     await db.insert(packages).values({
-      id: id(), tenantId: who.user.tenantId, businessId: client.businessId, clientId: client.id,
-      sessionType: body?.sessionType === 'training' ? 'training' : 'recovery',
+      id: packageId, tenantId: who.user.tenantId, businessId: client.businessId, clientId: client.id,
+      sessionType: body?.sessionType === 'training' || label === 'training' ? 'training' : 'recovery',
       sessionsPurchased: purchased, sessionsUsed: Number(body?.sessionsUsed) || 0,
       priceCents: Number(body?.priceCents) || null, travelFeeCents: Number(body?.travelFeeCents) || 0,
       purchasedOn: typeof body?.purchasedOn === 'string' ? body.purchasedOn : new Date().toISOString().slice(0, 10),
+      renewalStatus: body?.renewalStatus === 'archived' ? 'archived' : 'active',
+      notes: note,
     })
+    return c.json({ ok: true, id: packageId })
+  })
+
+  app.patch('/api/ui/packages/:id', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const body = await c.req.json().catch(() => null) as Record<string, unknown> | null
+    const existing = (await db.select().from(packages).where(and(eq(packages.id, c.req.param('id')), eq(packages.tenantId, who.user.tenantId))))[0]
+    if (!existing || !body) return c.json({ ok: false, error: 'not_found' }, 404)
+    const renewal = body.renewalStatus === 'archived' || body.renewalStatus === 'ended' ? 'archived' : body.renewalStatus === 'active' ? 'active' : existing.renewalStatus
+    await db.update(packages).set({
+      renewalStatus: renewal,
+      notes: typeof body.notes === 'string' ? body.notes.slice(0, 500) : existing.notes,
+    }).where(eq(packages.id, existing.id))
     return c.json({ ok: true })
   })
 
@@ -239,15 +284,69 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const body = await c.req.json().catch(() => null) as Record<string, unknown> | null
     const client = body?.clientId ? (await db.select().from(clients).where(and(eq(clients.id, String(body.clientId)), eq(clients.tenantId, who.user.tenantId))))[0] : null
     const start = typeof body?.startsAt === 'string' ? new Date(body.startsAt) : null
-    if (!client || !start || Number.isNaN(start.getTime())) return c.json({ ok: false, error: 'bad_body' }, 400)
+    const status = sessionStatus(body?.status) ?? 'scheduled'
+    const note = typeof body?.note === 'string' ? body.note.trim() : ''
+    if (!client || !start || Number.isNaN(start.getTime()) || (note && containsContact(note))) return c.json({ ok: false, error: 'bad_body' }, 400)
+    let packageId = await ownedPackage(db, client.id, typeof body?.packageId === 'string' ? body.packageId : null)
+    if (typeof body?.packageId === 'string' && !packageId) return c.json({ ok: false, error: 'bad_package' }, 400)
+    if (!packageId && status === 'completed' && client.billingMode !== 'per_session') {
+      packageId = (await db.select().from(packages).where(and(eq(packages.clientId, client.id), eq(packages.renewalStatus, 'active'))))[0]?.id ?? null
+    }
+    const sessionId = id()
+    const travel = Number(body?.travelFeeCents)
     await db.insert(practiceSessions).values({
-      id: id(), tenantId: who.user.tenantId, businessId: client.businessId, clientId: client.id,
+      id: sessionId, tenantId: who.user.tenantId, businessId: client.businessId, clientId: client.id, packageId,
       startsAt: start, endsAt: typeof body?.endsAt === 'string' ? new Date(body.endsAt) : null,
       location: typeof body?.location === 'string' ? body.location.slice(0, 200) : client.address,
-      sessionType: body?.sessionType === 'training' ? 'training' : 'recovery',
-      status: body?.status === 'completed' ? 'completed' : 'scheduled',
-      nonclinicalNote: typeof body?.note === 'string' && !containsContact(body.note) ? body.note.slice(0, 500) : null,
+      sessionType: body?.sessionType === 'training' ? 'training' : client.clientType === 'training' ? 'training' : 'recovery',
+      status, travelFeeCents: Number.isInteger(travel) && travel > 0 ? travel : 0,
+      nonclinicalNote: note ? note.slice(0, 500) : null,
     })
+    if (status === 'completed') await shiftUsed(db, packageId, 1)
+    const rate = Number(body?.rateCents)
+    if (Number.isInteger(rate) && rate > 0) {
+      await db.insert(payments).values({
+        id: id(), tenantId: who.user.tenantId, businessId: client.businessId, clientId: client.id, sessionId,
+        label: 'Session', amountCents: rate, paidCents: rate, method: 'session', paidOn: start.toISOString().slice(0, 10),
+      })
+    }
+    return c.json({ ok: true, id: sessionId })
+  })
+
+  app.patch('/api/ui/sessions/:id', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const body = await c.req.json().catch(() => null) as Record<string, unknown> | null
+    const existing = (await db.select().from(practiceSessions).where(and(eq(practiceSessions.id, c.req.param('id')), eq(practiceSessions.tenantId, who.user.tenantId))))[0]
+    if (!existing || !body) return c.json({ ok: false, error: 'not_found' }, 404)
+    const status = sessionStatus(body.status) ?? existing.status
+    const note = typeof body.note === 'string' ? body.note.trim() : existing.nonclinicalNote
+    if (typeof body.note === 'string' && containsContact(body.note)) return c.json({ ok: false, error: 'bad_text' }, 400)
+    const start = typeof body.startsAt === 'string' ? new Date(body.startsAt) : existing.startsAt
+    if (Number.isNaN(start.getTime())) return c.json({ ok: false, error: 'bad_body' }, 400)
+    let packageId = existing.packageId
+    if (typeof body.packageId === 'string' || body.packageId === null) {
+      packageId = await ownedPackage(db, existing.clientId, typeof body.packageId === 'string' ? body.packageId : null)
+      if (typeof body.packageId === 'string' && !packageId) return c.json({ ok: false, error: 'bad_package' }, 400)
+    }
+    if (!packageId && status === 'completed') {
+      const client = (await db.select().from(clients).where(eq(clients.id, existing.clientId)))[0]
+      if (client && client.billingMode !== 'per_session') {
+        packageId = (await db.select().from(packages).where(and(eq(packages.clientId, client.id), eq(packages.renewalStatus, 'active'))))[0]?.id ?? null
+      }
+    }
+    const wasDone = existing.status === 'completed'
+    const nowDone = status === 'completed'
+    if (wasDone && (!nowDone || packageId !== existing.packageId)) await shiftUsed(db, existing.packageId, -1)
+    if (nowDone && (!wasDone || packageId !== existing.packageId)) await shiftUsed(db, packageId, 1)
+    const travel = Number(body.travelFeeCents)
+    await db.update(practiceSessions).set({
+      status, startsAt: start, packageId,
+      location: typeof body.location === 'string' ? body.location.slice(0, 200) : existing.location,
+      nonclinicalNote: note ? note.slice(0, 500) : null,
+      travelFeeCents: Number.isInteger(travel) && travel >= 0 ? travel : existing.travelFeeCents,
+    }).where(eq(practiceSessions.id, existing.id))
     return c.json({ ok: true })
   })
 
@@ -259,10 +358,21 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const client = body?.clientId ? (await db.select().from(clients).where(and(eq(clients.id, String(body.clientId)), eq(clients.tenantId, who.user.tenantId))))[0] : null
     const amount = Number(body?.amountCents)
     if (!client || !Number.isInteger(amount)) return c.json({ ok: false, error: 'bad_body' }, 400)
+    const packageId = await ownedPackage(db, client.id, typeof body?.packageId === 'string' ? body.packageId : null)
+    const sessionId = typeof body?.sessionId === 'string'
+      ? (await db.select().from(practiceSessions).where(and(eq(practiceSessions.id, body.sessionId), eq(practiceSessions.clientId, client.id))))[0]?.id ?? null
+      : null
+    if ((typeof body?.packageId === 'string' && !packageId) || (typeof body?.sessionId === 'string' && !sessionId)) return c.json({ ok: false, error: 'bad_link' }, 400)
+    const method = typeof body?.method === 'string' ? body.method.slice(0, 40) : null
+    const paid = Number(body?.paidCents)
     await db.insert(payments).values({
       id: id(), tenantId: who.user.tenantId, businessId: client.businessId, clientId: client.id,
-      label: typeof body?.label === 'string' ? body.label.slice(0, 80) : 'Balance',
-      amountCents: amount, paidCents: Number(body?.paidCents) || 0,
+      label: typeof body?.label === 'string' ? body.label.slice(0, 80) : method || 'Payment',
+      amountCents: amount, paidCents: Number.isInteger(paid) ? paid : amount,
+      method, packageId, sessionId,
+      paidOn: typeof body?.paidOn === 'string' ? body.paidOn.slice(0, 10) : new Date().toISOString().slice(0, 10),
+      note: typeof body?.note === 'string' ? body.note.slice(0, 240) : null,
+      dueOn: typeof body?.dueOn === 'string' ? body.dueOn.slice(0, 10) : null,
     })
     return c.json({ ok: true })
   })
@@ -277,9 +387,74 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const proposals = await db.select().from(appointmentProposals).where(and(eq(appointmentProposals.tenantId, who.user.tenantId), eq(appointmentProposals.status, 'pending')))
     const names = new Map((await db.select().from(clients).where(eq(clients.tenantId, who.user.tenantId))).map((row) => [row.id, row.name]))
     return c.json({
-      sessions: sessions.map((row) => ({ id: row.id, clientId: row.clientId, name: names.get(row.clientId) ?? 'Session', startsAt: row.startsAt.toISOString(), endsAt: row.endsAt?.toISOString() ?? null, location: row.location, sessionType: row.sessionType, status: row.status })),
+      sessions: sessions.map((row) => ({ id: row.id, clientId: row.clientId, name: names.get(row.clientId) ?? 'Session', startsAt: row.startsAt.toISOString(), endsAt: row.endsAt?.toISOString() ?? null, location: row.location, sessionType: row.sessionType, status: row.status, note: row.nonclinicalNote, packageId: row.packageId })),
       proposals: proposals.map((row) => ({ id: row.id, clientId: row.clientId, name: names.get(row.clientId) ?? 'Proposal', startAt: row.startAt.toISOString(), endAt: row.endAt?.toISOString() ?? null, location: row.location, sessionType: row.sessionType, status: row.status })),
     })
+  })
+
+  app.post('/api/ui/clients/:id/draft', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const body = await c.req.json().catch(() => null) as { text?: string } | null
+    const text = body?.text?.trim() ?? ''
+    if (!text || text.length > 1000) return c.json({ ok: false, error: 'bad_text' }, 400)
+    const client = (await db.select().from(clients).where(and(eq(clients.id, c.req.param('id')), eq(clients.tenantId, who.user.tenantId))))[0]
+    if (!client) return c.json({ ok: false, error: 'not_found' }, 404)
+    const draftKey = `op_${id()}`
+    await db.insert(textDrafts).values({
+      id: id(), tenantId: who.user.tenantId, businessId: client.businessId, draftKey, clientId: client.id,
+      recipientMode: 'single', purpose: 'operator', draftText: text, draftHash: sha256Hex(text), status: 'pending',
+      expiresAt: new Date(Date.now() + 7 * 86400000), testMode: false,
+    })
+    return c.json({ ok: true, id: draftKey })
+  })
+
+  app.get('/api/ui/documents', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const bucket = c.req.query('bucket')
+    if (!bucket || !DOCUMENT_BUCKETS.includes(bucket as DocumentBucket)) return c.json({ documents: [] })
+    const rows = await listDocuments(db, who.user.tenantId, bucket as DocumentBucket, c.req.query('ownerId') || null, c.req.query('category') || null)
+    return c.json({ documents: rows })
+  })
+
+  app.post('/api/ui/documents', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const body = await c.req.json().catch(() => null) as Record<string, unknown> | null
+    const bucket = typeof body?.bucket === 'string' ? body.bucket : ''
+    if (!DOCUMENT_BUCKETS.includes(bucket as DocumentBucket)) return c.json({ ok: false, error: 'bad_bucket' }, 400)
+    const saved = await saveDocument(db, who.user.tenantId, {
+      bucket: bucket as DocumentBucket,
+      ownerId: typeof body?.ownerId === 'string' ? body.ownerId : null,
+      category: typeof body?.category === 'string' ? body.category : null,
+      fileName: typeof body?.fileName === 'string' ? body.fileName : 'document',
+      mime: typeof body?.mime === 'string' ? body.mime : '',
+      contentBase64: typeof body?.contentBase64 === 'string' ? body.contentBase64 : '',
+    })
+    if ('error' in saved) return c.json({ ok: false, error: saved.error }, 400)
+    return c.json(saved)
+  })
+
+  app.get('/api/ui/documents/:id/file', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const file = await openDocument(db, who.user.tenantId, c.req.param('id'))
+    if (!file) return c.json({ error: 'not_found' }, 404)
+    return c.json(file)
+  })
+
+  app.delete('/api/ui/documents/:id', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const removed = await removeDocument(db, who.user.tenantId, c.req.param('id'))
+    if (!removed) return c.json({ ok: false, error: 'not_found' }, 404)
+    return c.json({ ok: true })
   })
 
   app.get('/api/ui/outreach', async (c) => {

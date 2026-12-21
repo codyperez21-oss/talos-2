@@ -180,9 +180,13 @@ export const clientNotes = pgTable('client_notes', {
   id: text('id').primaryKey(),
   tenantId: text('tenant_id').notNull(),
   clientId: text('client_id').notNull(),
+  externalId: text('external_id'),
   body: text('body').notNull(),
   createdAt: ts('created_at').notNull().defaultNow(),
-}, (t) => [index('client_notes_client').on(t.clientId)])
+}, (t) => [
+  index('client_notes_client').on(t.clientId),
+  uniqueIndex('client_notes_external').on(t.tenantId, t.externalId),
+])
 
 export const packages = pgTable('packages', {
   id: text('id').primaryKey(),
@@ -197,6 +201,7 @@ export const packages = pgTable('packages', {
   travelFeeCents: integer('travel_fee_cents').notNull().default(0),
   purchasedOn: text('purchased_on'),
   renewalStatus: text('renewal_status').notNull().default('active'),
+  notes: text('notes'),
   createdAt: ts('created_at').notNull().defaultNow(),
 }, (t) => [
   index('packages_client').on(t.clientId),
@@ -216,6 +221,7 @@ export const practiceSessions = pgTable('practice_sessions', {
   location: text('location'),
   sessionType: text('session_type').notNull(),
   status: text('status').notNull().default('scheduled'),
+  travelFeeCents: integer('travel_fee_cents').notNull().default(0),
   nonclinicalNote: text('nonclinical_note'),
   checkinDraft: text('checkin_draft'),
   createdAt: ts('created_at').notNull().defaultNow(),
@@ -234,6 +240,11 @@ export const payments = pgTable('payments', {
   amountCents: integer('amount_cents').notNull(),
   paidCents: integer('paid_cents').notNull().default(0),
   dueOn: text('due_on'),
+  paidOn: text('paid_on'),
+  method: text('method'),
+  packageId: text('package_id'),
+  sessionId: text('session_id'),
+  note: text('note'),
   createdAt: ts('created_at').notNull().defaultNow(),
 }, (t) => [uniqueIndex('payments_external').on(t.tenantId, t.businessId, t.externalId)])
 
@@ -374,8 +385,9 @@ export const clinicTouchpoints = pgTable('clinic_touchpoints', {
   happenedOn: text('happened_on').notNull(),
   notes: text('notes').notNull().default(''),
   source: text('source').notNull().default('manual'),
+  externalId: text('external_id'),
   createdAt: ts('created_at').notNull().defaultNow(),
-})
+}, (t) => [uniqueIndex('clinic_touchpoints_external').on(t.tenantId, t.externalId)])
 
 export const commissionOrders = pgTable('commission_orders', {
   id: text('id').primaryKey(),
@@ -653,8 +665,9 @@ export const nidoItems = pgTable('nido_items', {
   text: text('text').notNull(),
   status: text('status').notNull().default('pending'),
   sortOrder: integer('sort_order').notNull().default(0),
+  externalId: text('external_id'),
   createdAt: ts('created_at').notNull().defaultNow(),
-})
+}, (t) => [uniqueIndex('nido_items_external').on(t.tenantId, t.externalId)])
 
 export const nidoLog = pgTable('nido_log', {
   id: text('id').primaryKey(),
@@ -664,8 +677,9 @@ export const nidoLog = pgTable('nido_log', {
   happenedOn: text('happened_on').notNull(),
   contact: text('contact'),
   notes: text('notes').notNull().default(''),
+  externalId: text('external_id'),
   createdAt: ts('created_at').notNull().defaultNow(),
-})
+}, (t) => [uniqueIndex('nido_log_external').on(t.tenantId, t.externalId)])
 
 export const documents = pgTable('documents', {
   id: text('id').primaryKey(),
@@ -676,9 +690,16 @@ export const documents = pgTable('documents', {
   category: text('category'),
   fileName: text('file_name').notNull(),
   mime: text('mime').notNull(),
-  contentBase64: text('content_base64').notNull(),
+  contentBase64: text('content_base64'),
+  bucket: text('bucket'),
+  storagePath: text('storage_path'),
+  byteSize: integer('byte_size'),
+  externalId: text('external_id'),
   createdAt: ts('created_at').notNull().defaultNow(),
-})
+}, (t) => [
+  index('documents_owner').on(t.tenantId, t.ownerType, t.ownerId),
+  uniqueIndex('documents_external').on(t.tenantId, t.externalId),
+])
 
 export const pushSubscriptions = pgTable('push_subscriptions', {
   id: text('id').primaryKey(),
@@ -744,8 +765,9 @@ export const watchItems = pgTable('watch_items', {
   summary: text('summary').notNull().default(''),
   sourceUrl: text('source_url'),
   foundDate: text('found_date'),
+  externalId: text('external_id'),
   createdAt: ts('created_at').notNull().defaultNow(),
-})
+}, (t) => [uniqueIndex('watch_items_external').on(t.tenantId, t.externalId)])
 
 export const gatewayStatus = pgTable('gateway_status', {
   tenantId: text('tenant_id').primaryKey(),

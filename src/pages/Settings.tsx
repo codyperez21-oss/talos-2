@@ -102,7 +102,7 @@ export function Settings() {
         <button className="quiet" type="submit">Save PIN</button>
       </form>
       <h3>Import</h3>
-      <p className="muted">Paste a JSON export. Dry run changes nothing. Commit writes idempotent rows into the workspace named in the file.</p>
+      <p className="muted">Paste JSON, or a csv map of table name to CSV text. Dry run changes nothing. A second commit updates the same rows. Clients stay on the practice business. Clinics, leads, and blocked addresses stay on outreach. Project Nido stays on the venture.</p>
       <textarea value={importText} onChange={(event) => setImportText(event.target.value)} />
       <div className="row">
         <button className="quiet" onClick={() => runImport(true)}>Dry run</button>
