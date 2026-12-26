@@ -7,7 +7,7 @@ import { id, isDemoBuild, isProd, mintApiKey, sha256Hex } from '../server/lib'
 import {
   actionItems, apiKeys, appointmentProposals, blockedAddresses, botMessages, bots, briefs, businesses,
   clientNotes, clients, clinicTouchpoints, clinics, commissionOrderItems, commissionOrders, draftRecipients, gatewayStatus,
-  leads, nidoItems, nidoLog, packages, payments, practiceSessions, quotes, smsLedger, socialBatches,
+  leadEvents, leads, nidoItems, nidoLog, packages, payments, practiceSessions, quotes, smsLedger, socialBatches,
   socialItems, tenants, textDrafts, tradingSnapshots, users, watchBriefs, watchItems, weeklyReports,
   outreachBatches, outreachDrafts, partnerPayouts, revenueShareGroups, revenueSnapshots,
 } from '../server/schema'
@@ -199,14 +199,19 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
   const north = id()
   const elm = id()
   await db.insert(leads).values([
-    { id: harbor, tenantId, businessId: outreachId, externalId: 'demo-harbor', practiceName: 'Harbor Spine', city: 'Savannah', status: 'hot_opportunity', publicEmail: 'front@harbor.example', needsDecision: true, lastTouchAt: now.minus({ days: 1 }).toJSDate() },
-    { id: north, tenantId, businessId: outreachId, externalId: 'demo-north', practiceName: 'North Clinic', city: 'Charleston', status: 'call_ready', publicEmail: 'desk@north.example', needsDecision: true, lastTouchAt: now.minus({ hours: 6 }).toJSDate() },
-    { id: elm, tenantId, businessId: outreachId, externalId: 'demo-elm', practiceName: 'Elm Street Practice', city: 'Augusta', status: 'replied', publicEmail: 'hello@elm.example' },
-    { id: id(), tenantId, businessId: outreachId, externalId: 'demo-quiet', practiceName: 'Quiet Hour Wellness', city: 'Macon', status: 'cold', publicEmail: 'info@quiet.example' },
+    { id: harbor, tenantId, businessId: outreachId, externalId: 'demo-harbor', practiceName: 'Harbor Spine', city: 'Savannah', territory: 'Georgia coast', status: 'hot_opportunity', publicEmail: 'front@harbor.example', phone: '9125550101', website: 'https://harbor.example', notes: 'Asked for a Thursday call.', needsDecision: true, lastTouchAt: now.minus({ days: 1 }).toJSDate() },
+    { id: north, tenantId, businessId: outreachId, externalId: 'demo-north', practiceName: 'North Clinic', city: 'Charleston', territory: 'Lowcountry', status: 'call_ready', publicEmail: 'desk@north.example', needsDecision: true, lastTouchAt: now.minus({ hours: 6 }).toJSDate() },
+    { id: elm, tenantId, businessId: outreachId, externalId: 'demo-elm', practiceName: 'Elm Street Practice', city: 'Augusta', territory: 'Inland', status: 'replied', publicEmail: 'hello@elm.example' },
+    { id: id(), tenantId, businessId: outreachId, externalId: 'demo-quiet', practiceName: 'Quiet Hour Wellness', city: 'Macon', territory: 'Inland', status: 'cold', publicEmail: 'info@quiet.example' },
+    { id: id(), tenantId, businessId: outreachId, externalId: 'demo-bounce', practiceName: 'Riverbend Rehab', city: 'Savannah', territory: 'Georgia coast', status: 'bounced', publicEmail: 'old@riverbend.example', notes: 'The last address bounced.' },
   ])
   const batchId = id()
   const letterA = 'Hello from the road. I work with clinics that want a cleaner recovery handoff, and I would like ten minutes this month.'
   const letterB = 'Following the note from last week. If a short call is useful, I can take Thursday or Friday.'
+  await db.insert(leadEvents).values([
+    { id: id(), tenantId, leadId: harbor, eventType: 'reply_received', summary: 'Asked for a Thursday call.', replyText: 'Thursday afternoon works if you can do 3.', source: 'apollo', createdAt: now.minus({ days: 1 }).toJSDate() },
+    { id: id(), tenantId, leadId: elm, eventType: 'email_sent', summary: 'Introduction sent.', source: 'apollo', createdAt: now.minus({ days: 3 }).toJSDate() },
+  ])
   await db.insert(outreachBatches).values({ id: batchId, tenantId, businessId: outreachId, batchKey: 'demo-tuesday', label: 'Tuesday clinics', status: 'pending', regions: ['Georgia coast'] })
   await db.insert(outreachDrafts).values([
     { id: id(), batchId, tenantId, leadId: elm, draftKey: 'elm-1', subject: 'A short introduction', draftText: letterA, draftHash: sha256Hex(letterA), status: 'pending', firstLine: letterA.slice(0, 80) },
@@ -228,7 +233,7 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
     { id: clinicB, tenantId, businessId: outreachId, externalId: 'demo-clinic-west', name: 'West End Clinic', contactName: 'Front desk', address: 'Augusta', cadenceDays: 14, status: 'active', relationshipSummary: 'Went quiet after the summer.', lastTouchAt: now.minus({ days: 40 }).toJSDate(), shareGroupId: inland },
     { id: clinicC, tenantId, businessId: outreachId, externalId: 'demo-clinic-ridge', name: 'Ridge Therapy', contactName: 'Desk', address: 'Macon', cadenceDays: 21, status: 'active', relationshipSummary: 'A small clinic with no partner on the commission.', lastTouchAt: now.minus({ days: 9 }).toJSDate() },
   ])
-  await db.insert(clinicTouchpoints).values({ id: id(), tenantId, clinicId: clinicA, happenedOn: now.minus({ days: 4 }).toISODate() ?? '2026-12-11', notes: 'Dropped off cards. They asked for the evening sheet.', source: 'manual' })
+  await db.insert(clinicTouchpoints).values({ id: id(), tenantId, clinicId: clinicA, happenedOn: now.minus({ days: 4 }).toISODate() ?? '2026-12-11', kind: 'visit', notes: 'Dropped off cards. They asked for the evening sheet.', nextFollowUp: now.plus({ days: 10 }).toISODate(), source: 'manual' })
   await db.insert(commissionOrders).values({ id: id(), tenantId, businessId: outreachId, clinicId: clinicA, orderNumber: 'DEMO-1008', customer: 'Walk-in referral', orderDate: now.toISODate(), source: 'path', commissionStatus: 'pending', orderStatus: 'paid', orderTotalCents: 18000, earnedCents: 2700, paidCents: 0, pendingCents: 2700 })
   const month = now.toFormat('yyyy-MM')
   const prevMonth = now.minus({ months: 1 }).toFormat('yyyy-MM')

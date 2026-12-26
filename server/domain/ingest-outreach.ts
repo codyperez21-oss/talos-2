@@ -112,6 +112,12 @@ export async function reopenLead(db: Db, tenantId: string, leadId: string, newEm
   const email = newEmail.trim().toLowerCase()
   const blocked = await db.select().from(blockedAddresses).where(and(eq(blockedAddresses.tenantId, tenantId), eq(blockedAddresses.businessId, lead.businessId), eq(blockedAddresses.email, email)))
   if (blocked[0]) return { ok: false, error: 'blocked_address' }
+  const previous = lead.publicEmail?.trim().toLowerCase() ?? ''
+  if (previous && previous !== email) {
+    await db.insert(blockedAddresses).values({
+      id: id(), tenantId, businessId: lead.businessId, email: previous, reason: `Replaced after bounce: ${reason.trim()}`.slice(0, 200),
+    }).onConflictDoNothing()
+  }
   await db.update(leads).set({ publicEmail: email, status: 'reopened', wasReopened: true, needsDecision: true, updatedAt: now }).where(eq(leads.id, lead.id))
   await db.insert(leadEvents).values({ id: id(), tenantId, leadId, eventType: 'lead_reopened', summary: reason.trim(), note: url.toString(), source, createdAt: now })
   return { ok: true }

@@ -8,6 +8,7 @@ import {
   clients,
   decisions,
   draftRecipients,
+  leadEvents,
   leads,
   outreachBatches,
   outreachDrafts,
@@ -472,6 +473,10 @@ async function decideLead(db: Db, input: DecideInput, now: Date): Promise<Decide
     needsDecision: false,
     updatedAt: now,
   }).where(eq(leads.id, lead.id))
+  await db.insert(leadEvents).values({
+    id: id(), tenantId: input.tenantId, leadId: lead.id, eventType: 'decision',
+    summary: input.action, note: note.value, source: 'operator', createdAt: now,
+  })
   const decisionId = await recordDecision(db, {
     range: 'outreach', tenantId: input.tenantId, businessId: lead.businessId, botSlug: await botForBusiness(db, input.tenantId, lead.businessId),
     kind: 'lead_decision', entityType: 'lead', entityId: lead.id,

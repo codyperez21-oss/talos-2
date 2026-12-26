@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, money } from '../lib/api'
+import { Drawer } from '../components/Drawer'
 import { SharesView, type Shares } from '../components/Shares'
 import { ClinicOverview, PartnerPayoutCard, type Overview, type PartnerPayouts, type PayoutMonth } from '../components/ClinicMoney'
 
@@ -38,6 +39,8 @@ export function Clinics() {
   const [period, setPeriod] = useState<string | null>(null)
   const [data, setData] = useState<Payload | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importNote, setImportNote] = useState<string | null>(null)
   const load = (next = period) => api<Payload>(`/api/ui/clinics${next ? `?period=${encodeURIComponent(next)}` : ''}`).then(setData)
   useEffect(() => { load() }, [])
   async function mark(row: PayoutMonth) {
@@ -57,7 +60,10 @@ export function Clinics() {
   return (
     <section className="page">
       <p className="kicker">Relationships</p>
-      <h2 className="display">Clinics</h2>
+      <div className="row">
+        <h2 className="display">Clinics</h2>
+        <button type="button" className="quiet" onClick={() => setImportOpen(true)}>Import Path CSV</button>
+      </div>
       {data.overview ? <ClinicOverview overview={data.overview} /> : null}
       {data.partnerPayouts ? <PartnerPayoutCard payouts={data.partnerPayouts} busy={busy} onMark={mark} /> : null}
       {data.commissions ? <p className="muted">Commission ledger this year {money(data.commissions.earned)} earned · {money(data.commissions.paid)} paid · {money(data.commissions.pending)} pending · {data.commissions.orders} orders.</p> : null}
@@ -76,10 +82,31 @@ export function Clinics() {
             <p className="muted">{clinic.sales.orderCount} orders{clinic.sales.lastOrderDate ? ` · last ${clinic.sales.lastOrderDate}` : ''}</p>
             {clinic.sales.topMover ? <p>Top mover {clinic.sales.topMover.product} · {clinic.sales.topMover.qty} · {money(clinic.sales.topMover.spendCents)}</p> : <p className="muted">No line items yet.</p>}
             {clinic.revenue ? <p className="muted">This month snapshot {money(clinic.revenue.grossCents)} gross · {money(clinic.revenue.commissionCents)} commission{clinic.revenue.groupName ? ` · ${clinic.revenue.groupName}` : ''}</p> : null}
-            <button className="quiet" onClick={() => api(`/api/ui/clinics/${clinic.id}/touch`, { method: 'POST', body: JSON.stringify({ notes: 'Touched base.' }) }).then(() => load())}>Log a touch</button>
+            <button className="quiet" onClick={() => api(`/api/ui/clinics/${clinic.id}/touch`, { method: 'POST', body: JSON.stringify({ notes: 'Touched base.', kind: 'note' }) }).then(() => load())}>Log a touch</button>
           </article>
         ))}
       </div>
+      {importOpen ? (
+        <Drawer title="Import Path CSV" onClose={() => setImportOpen(false)}>
+          <p className="muted">Upload a Path order export or a line-item file. Re-importing the same order number updates that order and does not create a second copy.</p>
+          <label className="file-label quiet">
+            Choose CSV
+            <input type="file" accept=".csv,text/csv" onChange={async (event) => {
+              const file = event.target.files?.[0]
+              if (!file) return
+              const csv = await file.text()
+              try {
+                const result = await api<{ orders: number; items: number; unmatched: string[] }>('/api/ui/clinics/import-path', { method: 'POST', body: JSON.stringify({ csv }) })
+                setImportNote(`Saved ${result.orders} ${result.orders === 1 ? 'order' : 'orders'} and ${result.items} ${result.items === 1 ? 'line item' : 'line items'}.${result.unmatched.length ? ` Unmatched: ${result.unmatched.join(', ')}` : ''}`)
+                await load()
+              } catch (err) {
+                setImportNote(err instanceof Error ? err.message : 'Import failed')
+              }
+            }} />
+          </label>
+          {importNote ? <p>{importNote}</p> : null}
+        </Drawer>
+      ) : null}
     </section>
   )
 }

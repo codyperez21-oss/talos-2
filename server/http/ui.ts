@@ -9,13 +9,15 @@ import { listChat, postChat } from '../domain/chat.ts'
 import { importWorkspace, type ImportPayload } from '../domain/import-data.ts'
 import { DOCUMENT_BUCKETS, listDocuments, openDocument, removeDocument, saveDocument, type DocumentBucket } from '../domain/documents.ts'
 import { loadQueue } from '../domain/queue.ts'
-import { clinicBook, clinicDetail, setClinicShare, setPartnerPayout } from '../domain/clinic-orders.ts'
+import { clinicBook, clinicDetail, logClinicTouch, setClinicShare, setPartnerPayout, updateClinicProfile } from '../domain/clinic-orders.ts'
+import { actOnLead, leadDetail, redraftDraft, removeDraft } from '../domain/outreach-desk.ts'
+import { importPathCsv } from '../domain/path-import.ts'
 import { botCards, clientDetail, clientList, clinicBoard, nidoPayload, numbersPayload, todayPayload, tradingPayload, watchPayload, weeklyPayload } from '../domain/read.ts'
 import { outreachBusiness } from '../domain/revenue.ts'
 import { audit, putSecret, secretIsSet } from '../domain/records.ts'
 import { reopenLead } from '../domain/ingest-outreach.ts'
 import { releaseDue, sendOperatorTest } from '../domain/sms.ts'
-import { apiKeys, appointmentProposals, blockedAddresses, bots, briefDismissals, businesses, clientNotes, clients, clinics, clinicTouchpoints, gatewayStatus, leads, nidoItems, outreachBatches, outreachDrafts, packages, payments, practiceSessions, pushSubscriptions, tenants, textDrafts } from '../schema.ts'
+import { apiKeys, appointmentProposals, blockedAddresses, bots, briefDismissals, businesses, clientNotes, clients, gatewayStatus, leads, nidoItems, outreachBatches, outreachDrafts, packages, payments, practiceSessions, pushSubscriptions, tenants, textDrafts } from '../schema.ts'
 import { MemoryGateway } from '../domain/gateway.ts'
 import { csrfOk, currentUser, gatewayFor } from './context.ts'
 
@@ -469,22 +471,67 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const blocked = await db.select().from(blockedAddresses).where(eq(blockedAddresses.businessId, business.id))
     return c.json({
       business: { id: business.id, name: business.name, glyph: business.glyph, hue: business.hue, deityName: business.deityName },
-      leads: leadRows.map((row) => ({ id: row.id, externalId: row.externalId, practiceName: row.practiceName, city: row.city, status: row.status, publicEmail: row.publicEmail, needsDecision: row.needsDecision, wasReopened: row.wasReopened })),
+      leads: leadRows.map((row) => ({
+        id: row.id, externalId: row.externalId, practiceName: row.practiceName, city: row.city, region: row.territory || row.city,
+        status: row.status, publicEmail: row.publicEmail, phone: row.phone, notes: row.notes, needsDecision: row.needsDecision, wasReopened: row.wasReopened,
+      })),
       batches: batches.slice(0, 12).map((batch) => ({
         id: batch.id, label: batch.label, status: batch.status, regions: batch.regions,
-        drafts: drafts.filter((draft) => draft.batchId === batch.id).map((draft) => ({ id: draft.id, subject: draft.subject, status: draft.status, hash: draft.draftHash, failureReason: draft.failureReason, firstLine: draft.firstLine })),
+        drafts: drafts.filter((draft) => draft.batchId === batch.id).map((draft) => ({
+          id: draft.id, leadId: draft.leadId, subject: draft.subject, status: draft.status, hash: draft.draftHash, failureReason: draft.failureReason, firstLine: draft.firstLine, text: draft.draftText,
+        })),
       })),
       blocked: blocked.map((row) => ({ id: row.id, email: row.email, reason: row.reason })),
     })
+  })
+
+  app.get('/api/ui/leads/:id', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const detail = await leadDetail(db, who.user.tenantId, c.req.param('id'))
+    if (!detail) return c.json({ ok: false, error: 'not_found' }, 404)
+    return c.json(detail)
+  })
+
+  app.post('/api/ui/leads/:id/action', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const body = await c.req.json().catch(() => null) as { action?: string; note?: string; draftId?: string; seen?: string } | null
+    const result = await actOnLead(db, {
+      tenantId: who.user.tenantId, userId: who.user.id, leadId: c.req.param('id'),
+      action: body?.action ?? '', note: body?.note, draftId: body?.draftId, seen: body?.seen,
+    })
+    if (!result.ok) return c.json(result, result.error === 'not_found' ? 404 : 400)
+    const detail = await leadDetail(db, who.user.tenantId, c.req.param('id'))
+    return c.json({ ...result, detail })
   })
 
   app.post('/api/ui/leads/:id/reopen', async (c) => {
     const db = await getDb()
     const who = await actor(db, c)
     if (isResponse(who)) return who
-    const body = await c.req.json().catch(() => null) as { email?: string; reason?: string; sourceUrl?: string } | null
-    const result = await reopenLead(db, who.user.tenantId, c.req.param('id'), body?.email ?? '', body?.reason ?? '', body?.sourceUrl ?? '', 'operator', new Date())
+    const body = await c.req.json().catch(() => null) as { email?: string; new_email?: string; reason?: string; sourceUrl?: string; source_url?: string } | null
+    const result = await reopenLead(db, who.user.tenantId, c.req.param('id'), body?.email ?? body?.new_email ?? '', body?.reason ?? '', body?.sourceUrl ?? body?.source_url ?? '', 'operator', new Date())
     return c.json(result, result.ok ? 200 : 400)
+  })
+
+  app.post('/api/ui/outreach/drafts/:id/remove', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const result = await removeDraft(db, who.user.tenantId, who.user.id, c.req.param('id'))
+    return c.json(result, result.ok ? 200 : result.error === 'not_found' ? 404 : 400)
+  })
+
+  app.post('/api/ui/outreach/drafts/:id/redraft', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const body = await c.req.json().catch(() => null) as { note?: string } | null
+    const result = await redraftDraft(db, who.user.tenantId, who.user.id, c.req.param('id'), body?.note)
+    return c.json(result, result.ok ? 200 : result.error === 'not_found' ? 404 : 400)
   })
 
   app.post('/api/ui/blocked', async (c) => {
@@ -515,6 +562,18 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     return c.json({ business: { id: business.id, name: business.name }, ...(await clinicBoard(db, who.user.tenantId, business.id, new Date(), c.req.query('period'))) })
   })
 
+  app.post('/api/ui/clinics/import-path', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const business = await outreachBusiness(db, who.user.tenantId)
+    if (!business) return c.json({ ok: false, error: 'no_business' }, 404)
+    const body = await c.req.json().catch(() => null) as { csv?: string } | null
+    if (!body?.csv || typeof body.csv !== 'string') return c.json({ ok: false, error: 'bad_body' }, 400)
+    const result = await importPathCsv(db, who.user.tenantId, business.id, body.csv)
+    return c.json(result, result.ok ? 200 : 400)
+  })
+
   app.get('/api/ui/clinics/:id', async (c) => {
     const db = await getDb()
     const who = await actor(db, c)
@@ -528,10 +587,22 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const db = await getDb()
     const who = await actor(db, c)
     if (isResponse(who)) return who
-    const body = await c.req.json().catch(() => null) as { shareGroupId?: string | null; split50?: boolean } | null
+    const body = await c.req.json().catch(() => null) as Record<string, unknown> | null
     if (!body) return c.json({ ok: false, error: 'bad_body' }, 400)
-    const result = await setClinicShare(db, who.user.tenantId, c.req.param('id'), body)
-    if (!result.ok) return c.json(result, result.error === 'not_found' ? 404 : 400)
+    const wantsShare = 'split50' in body || 'shareGroupId' in body
+    const wantsProfile = ['name', 'contactName', 'phone', 'email', 'address', 'scopeOfPractice', 'cadenceDays', 'status', 'relationshipSummary'].some((key) => key in body)
+    if (!wantsShare && !wantsProfile) return c.json({ ok: false, error: 'bad_body' }, 400)
+    if (wantsProfile) {
+      const saved = await updateClinicProfile(db, who.user.tenantId, c.req.param('id'), body)
+      if (!saved.ok) return c.json(saved, saved.error === 'not_found' ? 404 : 400)
+    }
+    if (wantsShare) {
+      const result = await setClinicShare(db, who.user.tenantId, c.req.param('id'), {
+        shareGroupId: body.shareGroupId === null || typeof body.shareGroupId === 'string' ? body.shareGroupId : undefined,
+        split50: typeof body.split50 === 'boolean' ? body.split50 : undefined,
+      })
+      if (!result.ok) return c.json(result, result.error === 'not_found' ? 404 : 400)
+    }
     const detail = await clinicDetail(db, who.user.tenantId, c.req.param('id'))
     return c.json(detail)
   })
@@ -553,12 +624,9 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const db = await getDb()
     const who = await actor(db, c)
     if (isResponse(who)) return who
-    const clinic = (await db.select().from(clinics).where(and(eq(clinics.id, c.req.param('id')), eq(clinics.tenantId, who.user.tenantId))))[0]
-    const body = await c.req.json().catch(() => null) as { notes?: string; happenedOn?: string } | null
-    if (!clinic) return c.json({ ok: false, error: 'not_found' }, 404)
-    const happenedOn = body?.happenedOn ?? new Date().toISOString().slice(0, 10)
-    await db.insert(clinicTouchpoints).values({ id: id(), tenantId: who.user.tenantId, clinicId: clinic.id, happenedOn, notes: body?.notes?.slice(0, 500) ?? '' })
-    await db.update(clinics).set({ lastTouchAt: new Date(`${happenedOn}T12:00:00Z`) }).where(eq(clinics.id, clinic.id))
+    const body = await c.req.json().catch(() => null) as { notes?: string; summary?: string; kind?: string; happenedOn?: string; nextFollowUp?: string } | null
+    const result = await logClinicTouch(db, who.user.tenantId, c.req.param('id'), body ?? {})
+    if (!result.ok) return c.json(result, 404)
     return c.json({ ok: true })
   })
 

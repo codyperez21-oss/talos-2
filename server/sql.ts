@@ -35,6 +35,17 @@ export function loadPracticeDeskSql(): string {
   throw new Error('Missing practice desk migration')
 }
 
+export function loadOutreachClinicsSql(): string {
+  const candidates = [
+    fileURLToPath(new URL('./migrations/0005_outreach_clinics.sql', import.meta.url)),
+    'server/migrations/0005_outreach_clinics.sql',
+  ]
+  for (const path of candidates) {
+    if (existsSync(path)) return readFileSync(path, 'utf8')
+  }
+  throw new Error('Missing outreach clinics migration')
+}
+
 export function splitSql(sqlText: string): string[] {
   return sqlText
     .split(/--> statement-breakpoint/g)

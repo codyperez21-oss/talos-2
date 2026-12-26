@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { DateTime } from 'luxon'
 import type { Db } from '../db.ts'
 import { id } from '../lib.ts'
-import { clinics, commissionOrderItems, commissionOrders, partnerPayouts, revenueShareGroups } from '../schema.ts'
+import { clinics, clinicTouchpoints, commissionOrderItems, commissionOrders, partnerPayouts, revenueShareGroups } from '../schema.ts'
 import { splitCommission } from './revenue.ts'
 
 export type ShareRef = { id: string; name: string; partnerLabel: string; partnerPercent: number }
@@ -355,6 +355,8 @@ export async function clinicDetail(db: Db, tenantId: string, clinicId: string, n
   const averageDaysBetween = averageGap(orderedDays)
   const daysSinceLastOrder = daysSince(sales.lastOrderDate, now)
   const products = [...new Set(items.map((item) => item.product))].sort((a, b) => a.localeCompare(b))
+  const touchpoints = (await db.select().from(clinicTouchpoints).where(and(eq(clinicTouchpoints.tenantId, tenantId), eq(clinicTouchpoints.clinicId, clinic.id))))
+    .sort((a, b) => b.happenedOn.localeCompare(a.happenedOn) || b.createdAt.getTime() - a.createdAt.getTime())
   const percent = group?.partnerPercent ?? 0
   return {
     clinic: {
@@ -364,6 +366,7 @@ export async function clinicDetail(db: Db, tenantId: string, clinicId: string, n
       phone: clinic.phone,
       email: clinic.email,
       address: clinic.address,
+      scopeOfPractice: clinic.scopeOfPractice,
       cadenceDays: clinic.cadenceDays,
       status: clinic.status,
       relationshipSummary: clinic.relationshipSummary,
@@ -406,7 +409,71 @@ export async function clinicDetail(db: Db, tenantId: string, clinicId: string, n
     trends: [...trends.values()].sort((a, b) => a.period.localeCompare(b.period)),
     averageDaysBetween,
     insights: buildInsights({ cadenceDays: clinic.cadenceDays, daysSinceLastOrder, averageDaysBetween, orders: clinicOrders, movers, products }),
+    touchpoints: touchpoints.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      happenedOn: row.happenedOn,
+      summary: row.notes,
+      nextFollowUp: row.nextFollowUp,
+      source: row.source,
+    })),
   }
+}
+
+const TOUCH_KINDS = new Set(['call', 'email', 'visit', 'text', 'note'])
+
+export async function updateClinicProfile(db: Db, tenantId: string, clinicId: string, input: {
+  name?: unknown
+  contactName?: unknown
+  phone?: unknown
+  email?: unknown
+  address?: unknown
+  scopeOfPractice?: unknown
+  cadenceDays?: unknown
+  status?: unknown
+  relationshipSummary?: unknown
+}) {
+  const clinic = (await db.select().from(clinics).where(and(eq(clinics.id, clinicId), eq(clinics.tenantId, tenantId))))[0]
+  if (!clinic) return { ok: false as const, error: 'not_found' }
+  const name = typeof input.name === 'string' ? input.name.trim() : clinic.name
+  if (!name || name.length > 200) return { ok: false as const, error: 'bad_name' }
+  const status = typeof input.status === 'string' ? input.status : clinic.status
+  if (status !== 'active' && status !== 'inactive') return { ok: false as const, error: 'bad_status' }
+  const cadence = input.cadenceDays == null || input.cadenceDays === '' ? clinic.cadenceDays : Number(input.cadenceDays)
+  if (!Number.isInteger(cadence) || cadence < 1 || cadence > 365) return { ok: false as const, error: 'bad_cadence' }
+  const text = (value: unknown, max: number, fallback: string | null) => {
+    if (value === undefined) return fallback
+    if (value == null) return null
+    if (typeof value !== 'string') return fallback
+    const trimmed = value.trim()
+    return trimmed ? trimmed.slice(0, max) : null
+  }
+  await db.update(clinics).set({
+    name,
+    contactName: text(input.contactName, 200, clinic.contactName),
+    phone: text(input.phone, 40, clinic.phone),
+    email: text(input.email, 200, clinic.email),
+    address: text(input.address, 300, clinic.address),
+    scopeOfPractice: text(input.scopeOfPractice, 500, clinic.scopeOfPractice),
+    cadenceDays: cadence,
+    status,
+    relationshipSummary: text(input.relationshipSummary, 1000, clinic.relationshipSummary),
+  }).where(eq(clinics.id, clinic.id))
+  return { ok: true as const }
+}
+
+export async function logClinicTouch(db: Db, tenantId: string, clinicId: string, input: { kind?: unknown; notes?: unknown; summary?: unknown; happenedOn?: unknown; nextFollowUp?: unknown }) {
+  const clinic = (await db.select().from(clinics).where(and(eq(clinics.id, clinicId), eq(clinics.tenantId, tenantId))))[0]
+  if (!clinic) return { ok: false as const, error: 'not_found' }
+  const kind = typeof input.kind === 'string' && TOUCH_KINDS.has(input.kind) ? input.kind : 'note'
+  const summary = typeof input.summary === 'string' ? input.summary : typeof input.notes === 'string' ? input.notes : ''
+  const happenedOn = typeof input.happenedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.happenedOn) ? input.happenedOn : new Date().toISOString().slice(0, 10)
+  const nextFollowUp = typeof input.nextFollowUp === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.nextFollowUp) ? input.nextFollowUp : null
+  await db.insert(clinicTouchpoints).values({
+    id: id(), tenantId, clinicId: clinic.id, happenedOn, kind, notes: summary.slice(0, 500), nextFollowUp, source: 'manual',
+  })
+  await db.update(clinics).set({ lastTouchAt: new Date(`${happenedOn}T12:00:00Z`) }).where(eq(clinics.id, clinic.id))
+  return { ok: true as const }
 }
 
 export async function setClinicShare(db: Db, tenantId: string, clinicId: string, input: { shareGroupId?: string | null; split50?: boolean }) {
