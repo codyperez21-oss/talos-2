@@ -6,7 +6,7 @@ import { QuoteLine } from '../components/QuoteLine'
 import { HoloCore, type CoreRing } from '../components/HoloCore'
 import { CommandWheel } from '../components/CommandWheel'
 import { EtClock } from '../components/EtClock'
-import type { Shares } from '../components/Shares'
+import { Drawer } from '../components/Drawer'
 
 type TodayData = {
   greeting: string
@@ -21,20 +21,56 @@ type TodayData = {
   gateway: { mode: string; server: string; device: string; detail: string }
 }
 
+type SessionRow = { id: string; clientId: string; name: string; startsAt: string; when: string; sessionType: string; status: string; location?: string | null }
+type Desk = {
+  practiceName: string
+  confirmations: SessionRow[]
+  focus: { key: string; title: string; detail: string; href: string; kind: string; sessionId?: string; clientId?: string; packageId?: string }[]
+  cards: { revenueCents: number; travelCents: number; sessions: number; renewals: number }
+  revenue: {
+    practiceName: string
+    paidCents: number
+    packageSalesCents: number
+    completedSessions: number
+    payments: { id: string; client: string; label: string; paidCents: number; paidOn: string | null }[]
+    packages: { id: string; client: string; sessionType: string; priceCents: number; purchasedOn: string | null }[]
+  }
+  replete: { name: string; commissionCents: number; monthCommissionCents: number } | null
+  travel: {
+    totalCents: number
+    packages: { id: string; client: string; travelFeeCents: number; sessionType: string }[]
+    sessions: { id: string; client: string; travelFeeCents: number; startsAt: string }[]
+  }
+  sessions: { upcoming: SessionRow[]; recent: SessionRow[] }
+  renewals: { packageId: string; clientId: string; name: string; left: number; purchased: number; sessionType: string }[]
+}
+
+type Modal = 'revenue' | 'travel' | 'sessions' | 'renewals' | null
+
 export function Today({ name }: { name: string }) {
   const [data, setData] = useState<TodayData | null>(null)
-  const [revenue, setRevenue] = useState<number | null>(null)
+  const [desk, setDesk] = useState<Desk | null>(null)
   const [focus, setFocus] = useState('queue')
+  const [modal, setModal] = useState<Modal>(null)
+  const [reschedule, setReschedule] = useState<Record<string, string>>({})
+  const load = () => {
+    api<TodayData>('/api/ui/today').then(setData).catch(() => undefined)
+    api<Desk>('/api/ui/today/desk').then(setDesk).catch(() => undefined)
+  }
   useEffect(() => {
-    const load = () => {
-      api<TodayData>('/api/ui/today').then(setData).catch(() => undefined)
-      api<{ shares: Shares | null }>('/api/ui/clinics').then((board) => setRevenue(board.shares?.totals.commissionCents ?? null)).catch(() => undefined)
-    }
     load()
     const onVis = () => { if (document.visibilityState === 'visible') load() }
     document.addEventListener('visibilitychange', onVis)
     return () => document.removeEventListener('visibilitychange', onVis)
   }, [])
+  async function patchSession(id: string, body: Record<string, string>) {
+    await api(`/api/ui/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(body) })
+    load()
+  }
+  async function mark(key: string, action: string) {
+    await api('/api/ui/desk-state', { method: 'POST', body: JSON.stringify({ key, action }) })
+    load()
+  }
   if (!data) {
     return (
       <section className="page">
@@ -49,7 +85,7 @@ export function Today({ name }: { name: string }) {
   const rings: CoreRing[] = [
     { id: 'queue', label: 'QUEUE', value: String(data.badge), count: data.badge, detail: data.badge === 1 ? 'item waiting' : 'items waiting' },
     { id: 'schedule', label: 'SCHEDULE', value: String(data.timeline.length), count: data.timeline.length, detail: data.timeline[0] ? `next ${data.timeline[0].time}` : 'clear today' },
-    { id: 'revenue', label: 'REVENUE', value: revenue == null ? '—' : money(revenue), detail: 'commission this month' },
+    { id: 'revenue', label: 'REVENUE', value: desk ? money(desk.cards.revenueCents) : '—', detail: 'RVLTN collected this month' },
   ]
   return (
     <section className="page today">
@@ -70,7 +106,7 @@ export function Today({ name }: { name: string }) {
             <strong className="metric">{data.badge}</strong>
             <p>{data.preview.length ? data.preview.map((item) => item.title).slice(0, 2).join(' · ') : 'Nothing is waiting.'}</p>
           </button>
-          <button type="button" className={`card pane${focus === 'schedule' ? ' front' : ''}`} onClick={() => setFocus('schedule')}>
+          <button type="button" className={`card pane${focus === 'schedule' ? ' front' : ''}`} onClick={() => { setFocus('schedule'); setModal('sessions') }}>
             <p className="kicker">Schedule</p>
             <strong className="metric">{data.timeline.length}</strong>
             <p>{data.timeline[0] ? `${data.timeline[0].time} ${data.timeline[0].name}` : 'No session on the calendar today.'}</p>
@@ -83,10 +119,10 @@ export function Today({ name }: { name: string }) {
           </div>
         </div>
         <div className="flank">
-          <button type="button" className={`card pane${focus === 'revenue' ? ' front' : ''}`} onClick={() => setFocus('revenue')}>
+          <button type="button" className={`card pane${focus === 'revenue' ? ' front' : ''}`} onClick={() => { setFocus('revenue'); setModal('revenue') }}>
             <p className="kicker">Revenue</p>
-            <strong className="metric">{revenue == null ? '—' : money(revenue)}</strong>
-            <p>Commission booked this month, across every clinic.</p>
+            <strong className="metric">{desk ? money(desk.cards.revenueCents) : '—'}</strong>
+            <p>RVLTN payments collected this month.</p>
           </button>
           <article className="card pane quiet-pane">
             <p className="kicker">Next</p>
@@ -95,6 +131,57 @@ export function Today({ name }: { name: string }) {
           </article>
         </div>
       </div>
+
+      <div className="stat-row today-kpis">
+        <button type="button" className="card stat" onClick={() => setModal('revenue')}><span className="metric">{desk ? money(desk.cards.revenueCents) : '—'}</span><p>RVLTN revenue</p></button>
+        <button type="button" className="card stat" onClick={() => setModal('travel')}><span className="metric">{desk ? money(desk.cards.travelCents) : '—'}</span><p>Travel fees</p></button>
+        <button type="button" className="card stat" onClick={() => setModal('sessions')}><span className="metric">{desk ? String(desk.cards.sessions) : '—'}</span><p>Upcoming sessions</p></button>
+        <button type="button" className="card stat" onClick={() => setModal('renewals')}><span className="metric">{desk ? String(desk.cards.renewals) : '—'}</span><p>Renewals</p></button>
+      </div>
+
+      {desk?.confirmations.length ? (
+        <section className="card">
+          <p className="kicker">Pending session confirmations</p>
+          {desk.confirmations.map((row) => (
+            <article className="confirm-row" key={row.id}>
+              <div>
+                <strong>{row.name}</strong>
+                <p className="muted">{row.when} · {row.sessionType}{row.location ? ` · ${row.location}` : ''}</p>
+              </div>
+              <div className="action-row">
+                <button type="button" className="solid" onClick={() => patchSession(row.id, { status: 'confirmed' })}>Confirm</button>
+                <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'completed' })}>Complete</button>
+                <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'canceled' })}>Cancel</button>
+                <input className="field" type="datetime-local" value={reschedule[row.id] ?? ''} onChange={(event) => setReschedule({ ...reschedule, [row.id]: event.target.value })} aria-label={`Reschedule ${row.name}`} />
+                <button type="button" className="quiet" onClick={() => { if (reschedule[row.id]) patchSession(row.id, { startsAt: new Date(reschedule[row.id]).toISOString() }) }}>Reschedule</button>
+              </div>
+            </article>
+          ))}
+        </section>
+      ) : null}
+
+      {desk?.focus.length ? (
+        <section className="card">
+          <p className="kicker">Focus</p>
+          {desk.focus.map((item) => (
+            <article className="confirm-row" key={item.key}>
+              <div>
+                <strong>{item.title}</strong>
+                <p className="muted">{item.detail}</p>
+              </div>
+              <div className="action-row">
+                <Link className="quiet" to={item.href}>Open</Link>
+                {item.kind === 'session' && item.sessionId ? <button type="button" className="quiet" onClick={() => patchSession(item.sessionId!, { status: 'confirmed' })}>Confirm</button> : null}
+                {item.kind === 'renewal' && item.packageId ? <button type="button" className="quiet" onClick={() => api(`/api/ui/renewals/${item.packageId}/draft`, { method: 'POST' }).then(load)}>Queue renewal text</button> : null}
+                <button type="button" className="quiet" onClick={() => mark(item.key, 'handled')}>Handled</button>
+                <button type="button" className="quiet" onClick={() => mark(item.key, 'snooze')}>Snooze</button>
+                <button type="button" className="quiet" onClick={() => mark(item.key, 'dismiss')}>Dismiss</button>
+              </div>
+            </article>
+          ))}
+        </section>
+      ) : null}
+
       <div className="today-board">
         <section className="card">
           <p className="kicker">Systems</p>
@@ -133,6 +220,76 @@ export function Today({ name }: { name: string }) {
           </div>
         </section>
       </div>
+
+      {modal && desk ? (
+        <Drawer title={modalTitle(modal)} onClose={() => setModal(null)}>
+          {modal === 'revenue' ? (
+            <div>
+              <p className="kicker">{desk.revenue.practiceName}</p>
+              <p>Collected {money(desk.revenue.paidCents)} · packages sold {money(desk.revenue.packageSalesCents)} · {desk.revenue.completedSessions} sessions completed this month.</p>
+              <h3>Payments</h3>
+              {desk.revenue.payments.length ? desk.revenue.payments.map((row) => <p key={row.id}>{row.client} · {row.label} · {money(row.paidCents)}{row.paidOn ? ` · ${row.paidOn}` : ''}</p>) : <p className="muted">No payments yet.</p>}
+              <h3>Packages</h3>
+              {desk.revenue.packages.length ? desk.revenue.packages.map((row) => <p key={row.id}>{row.client} · {row.sessionType} · {money(row.priceCents)}</p>) : <p className="muted">No packages purchased this month.</p>}
+              {desk.replete ? (
+                <section className="card replete-block">
+                  <p className="kicker">{desk.replete.name}</p>
+                  <p>Clinic commission this month {money(desk.replete.monthCommissionCents)}. Year to date {money(desk.replete.commissionCents)}.</p>
+                  <p className="muted">Kept separate from RVLTN payments and packages.</p>
+                </section>
+              ) : null}
+            </div>
+          ) : null}
+          {modal === 'travel' ? (
+            <div>
+              <p className="kicker">{desk.practiceName}</p>
+              <p>Travel fees on file {money(desk.travel.totalCents)}.</p>
+              <h3>Packages</h3>
+              {desk.travel.packages.length ? desk.travel.packages.map((row) => <p key={row.id}>{row.client} · {row.sessionType} · {money(row.travelFeeCents)}</p>) : <p className="muted">No package travel fees.</p>}
+              <h3>Sessions</h3>
+              {desk.travel.sessions.length ? desk.travel.sessions.map((row) => <p key={row.id}>{row.client} · {money(row.travelFeeCents)}</p>) : <p className="muted">No session travel fees.</p>}
+            </div>
+          ) : null}
+          {modal === 'sessions' ? (
+            <div>
+              <p className="kicker">{desk.practiceName}</p>
+              <h3>Upcoming</h3>
+              {desk.sessions.upcoming.map((row) => (
+                <article className="confirm-row" key={row.id}>
+                  <div><strong>{row.name}</strong><p className="muted">{row.when} · {row.status}</p></div>
+                  <div className="action-row">
+                    <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'completed' })}>Complete</button>
+                    <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'canceled' })}>Cancel</button>
+                  </div>
+                </article>
+              ))}
+              <h3>Recent</h3>
+              {desk.sessions.recent.map((row) => <p key={row.id}>{row.name} · {row.when} · {row.status}</p>)}
+            </div>
+          ) : null}
+          {modal === 'renewals' ? (
+            <div>
+              <p className="kicker">{desk.practiceName}</p>
+              {desk.renewals.length ? desk.renewals.map((row) => (
+                <article className="confirm-row" key={row.packageId}>
+                  <div><strong>{row.name}</strong><p className="muted">{row.left} of {row.purchased} left · {row.sessionType}</p></div>
+                  <div className="action-row">
+                    <Link className="quiet" to={`/clients/${row.clientId}`}>Open client</Link>
+                    <button type="button" className="solid" onClick={() => api(`/api/ui/renewals/${row.packageId}/draft`, { method: 'POST' }).then(load)}>Queue renewal text</button>
+                  </div>
+                </article>
+              )) : <p className="muted">No packages are close to renewal.</p>}
+            </div>
+          ) : null}
+        </Drawer>
+      ) : null}
     </section>
   )
+}
+
+function modalTitle(modal: Exclude<Modal, null>): string {
+  if (modal === 'revenue') return 'Revenue'
+  if (modal === 'travel') return 'Travel fees'
+  if (modal === 'sessions') return 'Sessions'
+  return 'Renewals'
 }

@@ -97,7 +97,7 @@ JSON may contain `clients`, `sessions`, `packages`, `clinics`, `leads`, and `pay
 
 - Approving an appointment stores the session in Talos even if the optional calendar webhook fails. The address is not sent to bots. Talos is the source of truth for the booking.
 - Talos does not send outreach email. The outreach bot sends, then reports `email_sent`. A body that does not match the approved hash is stored as a failure and shown in the queue.
-- The trading page only displays a snapshot. A payload that tries to place an order is rejected. The page has no order button.
+- A trading snapshot can still be stored for the historical book. A payload that tries to place an order is rejected. Talos has no trading page and no order button.
 - Until SMS credentials are saved, the gateway is an in-memory stand-in. Health says no phone is connected. A test send is ledgered and does not reach a handset.
 - Web Push does nothing until VAPID keys exist. The notification body is generic and does not include the message or a phone number.
 - There is no invite screen yet. Every row is already scoped by tenant, so a second member is a data change rather than a rewrite.

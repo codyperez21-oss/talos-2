@@ -593,6 +593,12 @@ html[data-lite="1"] .wheel { transform: none; }
 .stack { display: grid; gap: 8px; margin-top: 12px; }
 .field-label { display: grid; gap: 6px; margin-top: 12px; }
 .outreach-kanban { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.today-kpis { margin: 16px 0; }
+.today-kpis .stat { cursor: pointer; text-align: left; color: inherit; width: 100%; }
+.today-kpis .stat p { margin: 8px 0 0; }
+.confirm-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.replete-block { margin-top: 16px; }
+.mic.on { color: var(--gold); border-color: var(--gold); }
 .check-row { display: flex; align-items: center; gap: 8px; }
 @media (min-width: 860px) {
   .drawer-back { align-items: center; }

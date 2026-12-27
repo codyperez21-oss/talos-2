@@ -22,6 +22,7 @@ function addDays(day: Date, count: number): Date {
 function labelStatus(status: string): string {
   if (status === 'no_show') return 'No-show'
   if (status === 'canceled' || status === 'cancelled') return 'Canceled'
+  if (status === 'confirmed') return 'Confirmed'
   return status
 }
 
@@ -98,6 +99,7 @@ export function CalendarPage() {
             <label>Status<select className="field" name="status" defaultValue={selected.status === 'cancelled' ? 'canceled' : selected.status}>
               <option value="completed">Completed</option>
               <option value="scheduled">Scheduled</option>
+              <option value="confirmed">Confirmed</option>
               <option value="canceled">Canceled</option>
               <option value="no_show">No-show</option>
             </select></label>
@@ -111,7 +113,7 @@ export function CalendarPage() {
           <form className="grid" onSubmit={addSession}>
             <label>Client<select className="field" name="clientId" required defaultValue=""><option value="" disabled>Choose</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
             <label>When<input className="field" name="when" type="datetime-local" required /></label>
-            <label>Status<select className="field" name="status" defaultValue="scheduled"><option value="scheduled">Scheduled</option><option value="completed">Completed</option><option value="canceled">Canceled</option><option value="no_show">No-show</option></select></label>
+            <label>Status<select className="field" name="status" defaultValue="scheduled"><option value="scheduled">Scheduled</option><option value="confirmed">Confirmed</option><option value="completed">Completed</option><option value="canceled">Canceled</option><option value="no_show">No-show</option></select></label>
             <label>Location<input className="field" name="location" /></label>
             <label>Note<textarea className="field" name="note" /></label>
             <button className="solid" type="submit">Save session</button>

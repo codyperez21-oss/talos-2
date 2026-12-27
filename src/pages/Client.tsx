@@ -22,6 +22,7 @@ type DrawerName = 'edit' | 'package' | 'session' | 'payment' | 'draft' | null
 function labelStatus(status: string): string {
   if (status === 'no_show') return 'No-show'
   if (status === 'canceled' || status === 'cancelled') return 'Canceled'
+  if (status === 'confirmed') return 'Confirmed'
   return status
 }
 
@@ -115,6 +116,7 @@ export function ClientPage() {
               <option value="all">All</option>
               <option value="completed">Completed</option>
               <option value="scheduled">Scheduled</option>
+              <option value="confirmed">Confirmed</option>
               <option value="canceled">Canceled</option>
               <option value="no_show">No-show</option>
             </select>
@@ -189,7 +191,7 @@ export function ClientPage() {
             })
           }}>
             <label>When<input className="field" name="when" type="datetime-local" required /></label>
-            <label>Status<select className="field" name="status" defaultValue="completed"><option value="completed">Completed</option><option value="scheduled">Scheduled</option><option value="canceled">Canceled</option><option value="no_show">No-show</option></select></label>
+            <label>Status<select className="field" name="status" defaultValue="completed"><option value="completed">Completed</option><option value="scheduled">Scheduled</option><option value="confirmed">Confirmed</option><option value="canceled">Canceled</option><option value="no_show">No-show</option></select></label>
             <label>Location<input className="field" name="location" defaultValue={data.client.address ?? ''} /></label>
             <label>Travel fee $<input className="field" name="travel" type="number" min="0" step="1" /></label>
             <label>Package<select className="field" name="packageId" defaultValue=""><option value="">None</option>{active.map((item) => <option key={item.id} value={item.id}>{item.sessionType} · {item.left} left</option>)}</select></label>

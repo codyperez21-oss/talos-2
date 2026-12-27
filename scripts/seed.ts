@@ -155,18 +155,21 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
     { id: id(), tenantId, clientId: chris, body: 'Studio sessions. Bring the second mat when the floor is cold.' },
   ])
   await db.insert(packages).values([
-    { id: id(), tenantId, businessId: practiceId, clientId: lena, externalId: 'demo-pack-lena', sessionType: 'recovery', sessionsPurchased: 8, sessionsUsed: 3, priceCents: 160000, purchasedOn: now.toISODate(), renewalStatus: 'active' },
-    { id: id(), tenantId, businessId: practiceId, clientId: priya, externalId: 'demo-pack-priya', sessionType: 'recovery', sessionsPurchased: 4, sessionsUsed: 1, priceCents: 80000, purchasedOn: now.minus({ weeks: 2 }).toISODate(), renewalStatus: 'active' },
+    { id: id(), tenantId, businessId: practiceId, clientId: lena, externalId: 'demo-pack-lena', sessionType: 'recovery', sessionsPurchased: 8, sessionsUsed: 3, priceCents: 160000, travelFeeCents: 2500, purchasedOn: now.toISODate(), renewalStatus: 'active' },
+    { id: id(), tenantId, businessId: practiceId, clientId: priya, externalId: 'demo-pack-priya', sessionType: 'recovery', sessionsPurchased: 4, sessionsUsed: 3, priceCents: 80000, travelFeeCents: 1500, purchasedOn: now.minus({ weeks: 2 }).toISODate(), renewalStatus: 'active' },
   ])
   const completed = now.minus({ hours: 30 }).toJSDate()
   const upcoming = now.plus({ hours: 3 }).startOf('hour').toJSDate()
   const sessionId = id()
   await db.insert(practiceSessions).values([
     { id: sessionId, tenantId, businessId: practiceId, clientId: lena, externalId: 'demo-session-lena', startsAt: completed, endsAt: new Date(completed.getTime() + 60 * 60 * 1000), location: '14 Cedar Court', sessionType: 'recovery', status: 'completed', nonclinicalNote: 'Arrived on time. Left with the usual homework.' },
-    { id: id(), tenantId, businessId: practiceId, clientId: chris, externalId: 'demo-session-chris', startsAt: upcoming, endsAt: new Date(upcoming.getTime() + 60 * 60 * 1000), location: 'Studio', sessionType: 'training', status: 'scheduled' },
+    { id: id(), tenantId, businessId: practiceId, clientId: chris, externalId: 'demo-session-chris', startsAt: upcoming, endsAt: new Date(upcoming.getTime() + 60 * 60 * 1000), location: 'Studio', sessionType: 'training', status: 'scheduled', travelFeeCents: 2000 },
     { id: id(), tenantId, businessId: practiceId, clientId: priya, startsAt: now.minus({ days: 6 }).toJSDate(), location: '88 Market Street', sessionType: 'recovery', status: 'completed' },
   ])
-  await db.insert(payments).values({ id: id(), tenantId, businessId: practiceId, clientId: maya, externalId: 'demo-pay-maya', label: 'Session balance', amountCents: 20000, paidCents: 0 })
+  await db.insert(payments).values([
+    { id: id(), tenantId, businessId: practiceId, clientId: maya, externalId: 'demo-pay-maya', label: 'Session balance', amountCents: 20000, paidCents: 0 },
+    { id: id(), tenantId, businessId: practiceId, clientId: lena, externalId: 'demo-pay-lena', label: 'Recovery package', amountCents: 160000, paidCents: 160000, paidOn: now.toISODate(), method: 'card' },
+  ])
 
   const confirm = 'Your session is confirmed for tomorrow. Reply if you need a different time.'
   const group = 'You are both on the calendar for Thursday. Reply if that time no longer works.'
@@ -316,12 +319,12 @@ export async function seed(db: Db): Promise<{ created: boolean }> {
   ])
   await db.insert(nidoLog).values({ id: id(), tenantId, businessId: ventureId, category: 'Deal', happenedOn: now.minus({ days: 3 }).toISODate() ?? '', contact: 'Counsel', notes: 'Asked for the cleaner draft. No numbers changed.' })
   await db.insert(watchBriefs).values([
-    { id: id(), tenantId, businessId: outreachId, watch: 'peptide', weekOf, briefText: 'Two papers worth a slow read. Nothing here is a protocol.', actions: ['Skim the methods, ignore the headlines'] },
-    { id: id(), tenantId, businessId: outreachId, watch: 'recovery', weekOf, briefText: 'A quiet week in the recovery literature.', actions: [] },
+    { id: id(), tenantId, businessId: outreachId, watch: 'peptide', weekOf, briefText: 'Two papers worth a slow read. Source: https://example.com/paper. Nothing here is a protocol.', actions: ['Skim the methods, ignore the headlines'] },
+    { id: id(), tenantId, businessId: outreachId, watch: 'recovery', weekOf, briefText: 'A quiet week in the recovery literature. Source: https://example.com/recovery.', actions: ['Note the evening hour before the next clinic visit'] },
   ])
   await db.insert(watchItems).values([
     { id: id(), tenantId, businessId: outreachId, watch: 'peptide', category: 'Paper', title: 'A dosing review with a small sample', summary: 'Useful for the question it asks, not for a recommendation.', sourceUrl: 'https://example.com/paper', foundDate: weekOf },
-    { id: id(), tenantId, businessId: outreachId, watch: 'recovery', category: 'Clinic', title: 'Evening recovery blocks are filling', summary: 'Three clinics mentioned the same hour.', foundDate: weekOf },
+    { id: id(), tenantId, businessId: outreachId, watch: 'recovery', category: 'Clinic', title: 'Evening recovery blocks are filling', summary: 'Three clinics mentioned the same hour.', sourceUrl: 'https://example.com/recovery', foundDate: weekOf },
   ])
   await insertQuotes(db, tenantId)
   await db.insert(briefs).values({ id: id(), tenantId, kind: 'morning', briefDate: now.toISODate() ?? '', body: 'Two clinics need a decision, one text failed to leave the phone, and the day-after note is in the queue.' })

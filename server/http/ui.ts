@@ -10,6 +10,7 @@ import { importWorkspace, type ImportPayload } from '../domain/import-data.ts'
 import { DOCUMENT_BUCKETS, listDocuments, openDocument, removeDocument, saveDocument, type DocumentBucket } from '../domain/documents.ts'
 import { loadQueue } from '../domain/queue.ts'
 import { clinicBook, clinicDetail, logClinicTouch, setClinicShare, setPartnerPayout, updateClinicProfile } from '../domain/clinic-orders.ts'
+import { queueRenewalDraft, setDeskState, todayDesk } from '../domain/today-desk.ts'
 import { actOnLead, leadDetail, redraftDraft, removeDraft } from '../domain/outreach-desk.ts'
 import { importPathCsv } from '../domain/path-import.ts'
 import { botCards, clientDetail, clientList, clinicBoard, nidoPayload, numbersPayload, todayPayload, tradingPayload, watchPayload, weeklyPayload } from '../domain/read.ts'
@@ -17,7 +18,7 @@ import { outreachBusiness } from '../domain/revenue.ts'
 import { audit, putSecret, secretIsSet } from '../domain/records.ts'
 import { reopenLead } from '../domain/ingest-outreach.ts'
 import { releaseDue, sendOperatorTest } from '../domain/sms.ts'
-import { apiKeys, appointmentProposals, blockedAddresses, bots, briefDismissals, businesses, clientNotes, clients, gatewayStatus, leads, nidoItems, outreachBatches, outreachDrafts, packages, payments, practiceSessions, pushSubscriptions, tenants, textDrafts } from '../schema.ts'
+import { apiKeys, appointmentProposals, blockedAddresses, bots, briefDismissals, businesses, clientNotes, clients, deskStates, gatewayStatus, leads, nidoItems, outreachBatches, outreachDrafts, packages, payments, practiceSessions, pushSubscriptions, tenants, textDrafts } from '../schema.ts'
 import { MemoryGateway } from '../domain/gateway.ts'
 import { csrfOk, currentUser, gatewayFor } from './context.ts'
 
@@ -36,7 +37,7 @@ function isResponse(value: Actor | Response): value is Response {
 }
 
 function sessionStatus(value: unknown): string | null {
-  if (value === 'completed' || value === 'scheduled' || value === 'canceled' || value === 'no_show') return value
+  if (value === 'completed' || value === 'scheduled' || value === 'confirmed' || value === 'canceled' || value === 'no_show') return value
   if (value === 'cancelled') return 'canceled'
   return null
 }
@@ -52,6 +53,12 @@ async function ownedPackage(db: Db, clientId: string, packageId: string | null) 
   if (!packageId) return null
   const pack = (await db.select().from(packages).where(and(eq(packages.id, packageId), eq(packages.clientId, clientId))))[0]
   return pack?.id ?? null
+}
+
+async function hiddenKeysForWatch(db: Db, tenantId: string) {
+  const rows = await db.select().from(deskStates).where(eq(deskStates.tenantId, tenantId))
+  const now = Date.now()
+  return new Set(rows.filter((row) => row.state !== 'snoozed' || (row.snoozeUntil && row.snoozeUntil.getTime() > now)).map((row) => row.itemKey))
 }
 
 async function practiceBusiness(db: Db, tenantId: string, slug?: string | null) {
@@ -76,6 +83,30 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const who = await actor(db, c)
     if (isResponse(who)) return who
     return c.json(await todayPayload(db, who.user.id, who.user.tenantId))
+  })
+
+  app.get('/api/ui/today/desk', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    return c.json(await todayDesk(db, who.user.tenantId))
+  })
+
+  app.post('/api/ui/desk-state', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const body = await c.req.json().catch(() => null) as { key?: string; action?: string } | null
+    const result = await setDeskState(db, who.user.tenantId, body?.key ?? '', body?.action ?? '')
+    return c.json(result, result.ok ? 200 : 400)
+  })
+
+  app.post('/api/ui/renewals/:id/draft', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const result = await queueRenewalDraft(db, who.user.tenantId, c.req.param('id'))
+    return c.json(result, result.ok ? 200 : result.error === 'not_found' ? 404 : 400)
   })
 
   app.post('/api/ui/briefs/:id/dismiss', async (c) => {
@@ -668,7 +699,15 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     if (isResponse(who)) return who
     const business = (await db.select().from(businesses).where(and(eq(businesses.tenantId, who.user.tenantId), eq(businesses.kind, 'outreach'))))[0]
     if (!business) return c.json({ brief: null, items: [] })
-    return c.json(await watchPayload(db, who.user.tenantId, business.id, c.req.param('watch')))
+    const payload = await watchPayload(db, who.user.tenantId, business.id, c.req.param('watch'))
+    const hidden = await hiddenKeysForWatch(db, who.user.tenantId)
+    return c.json({
+      brief: payload.brief ? {
+        ...payload.brief,
+        actions: (Array.isArray(payload.brief.actions) ? payload.brief.actions : []).map((text, index) => ({ key: `watch-action:${payload.brief!.id}:${index}`, text: String(text) })).filter((row) => !hidden.has(row.key)),
+      } : null,
+      items: payload.items.filter((item) => !hidden.has(`watch-item:${item.id}`)),
+    })
   })
 
   app.patch('/api/ui/nido/items/:id', async (c) => {

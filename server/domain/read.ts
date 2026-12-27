@@ -36,7 +36,7 @@ export async function todayPayload(db: Db, userId: string, tenantId: string, now
       const active = clientRows.filter((row) => row.businessId === biz.id && row.status === 'active').length
       const weekStart = DateTime.fromJSDate(now, { zone }).startOf('week').toJSDate()
       const weekSessions = (await db.select().from(practiceSessions).where(and(eq(practiceSessions.businessId, biz.id), gte(practiceSessions.startsAt, weekStart))))
-      pulse.push({ businessId: biz.id, name: biz.name, glyph: biz.glyph, hue: biz.hue, slug: biz.slug, primary: String(active), primaryLabel: 'Active clients', secondary: `${weekSessions.filter((row) => row.status === 'completed').length} completed · ${weekSessions.filter((row) => row.status === 'scheduled').length} scheduled` })
+      pulse.push({ businessId: biz.id, name: biz.name, glyph: biz.glyph, hue: biz.hue, slug: biz.slug, primary: String(active), primaryLabel: 'Active clients', secondary: `${weekSessions.filter((row) => row.status === 'completed').length} completed · ${weekSessions.filter((row) => row.status === 'scheduled' || row.status === 'confirmed').length} scheduled` })
     } else if (biz.kind === 'outreach') {
       const leadRows = await db.select().from(leads).where(eq(leads.businessId, biz.id))
       pulse.push({ businessId: biz.id, name: biz.name, glyph: biz.glyph, hue: biz.hue, slug: biz.slug, primary: String(leadRows.length), primaryLabel: 'Clinics in motion', secondary: `${leadRows.filter((row) => row.status === 'hot_opportunity' || row.status === 'call_ready').length} hot` })
@@ -262,7 +262,7 @@ export async function watchPayload(db: Db, tenantId: string, businessId: string,
   const brief = (await db.select().from(watchBriefs).where(and(eq(watchBriefs.tenantId, tenantId), eq(watchBriefs.businessId, businessId), eq(watchBriefs.watch, watch))).orderBy(desc(watchBriefs.weekOf)))[0]
   const items = await db.select().from(watchItems).where(and(eq(watchItems.tenantId, tenantId), eq(watchItems.businessId, businessId), eq(watchItems.watch, watch)))
   return {
-    brief: brief ? { weekOf: brief.weekOf, text: brief.briefText, actions: brief.actions } : null,
+    brief: brief ? { id: brief.id, weekOf: brief.weekOf, text: brief.briefText, actions: brief.actions } : null,
     items: items.map((row) => ({ id: row.id, category: row.category, title: row.title, summary: row.summary, sourceUrl: row.sourceUrl, foundDate: row.foundDate })),
   }
 }

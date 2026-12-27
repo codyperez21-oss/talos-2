@@ -14,7 +14,6 @@ const LINKS = [
   ['/clinics', 'Clinics'],
   ['/weekly', 'Review'],
   ['/numbers', 'Numbers'],
-  ['/trading', 'Trading'],
   ['/nido', 'Nido'],
   ['/watches', 'Watches'],
   ['/bots', 'Bots'],

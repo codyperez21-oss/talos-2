@@ -12,7 +12,6 @@ import { Clinics } from './pages/Clinics'
 import { ClinicPage } from './pages/Clinic'
 import { Weekly } from './pages/Weekly'
 import { Numbers } from './pages/Numbers'
-import { Trading } from './pages/Trading'
 import { Nido } from './pages/Nido'
 import { Watches } from './pages/Watches'
 import { Bots } from './pages/Bots'
@@ -62,7 +61,6 @@ export function App() {
         <Route path="/clinics/:id" element={<ClinicPage />} />
         <Route path="/weekly" element={<Weekly />} />
         <Route path="/numbers" element={<Numbers />} />
-        <Route path="/trading" element={<Trading />} />
         <Route path="/nido" element={<Nido />} />
         <Route path="/watches" element={<Watches />} />
         <Route path="/bots" element={<Bots />} />

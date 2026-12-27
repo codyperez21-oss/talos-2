@@ -771,6 +771,15 @@ export const watchItems = pgTable('watch_items', {
   createdAt: ts('created_at').notNull().defaultNow(),
 }, (t) => [uniqueIndex('watch_items_external').on(t.tenantId, t.externalId)])
 
+export const deskStates = pgTable('desk_states', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').notNull(),
+  itemKey: text('item_key').notNull(),
+  state: text('state').notNull(),
+  snoozeUntil: ts('snooze_until'),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+}, (t) => [uniqueIndex('desk_state_key').on(t.tenantId, t.itemKey)])
+
 export const gatewayStatus = pgTable('gateway_status', {
   tenantId: text('tenant_id').primaryKey(),
   mode: text('mode'),
