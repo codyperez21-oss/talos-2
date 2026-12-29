@@ -25,9 +25,11 @@ export async function handleIngestEvent(db: Db, principal: Principal, event: Rec
     case 'reply_received':
       return replyReceived(db, principal, event, testMode, now, pushes)
     case 'lead_reopened':
+    case 'lead_reopen':
       return leadReopened(db, principal, event, now)
     case 'lead_created':
     case 'lead_updated':
+    case 'lead_upsert':
       return upsertLead(db, principal, event, testMode, now)
     case 'status_change':
       return statusChange(db, principal, event, testMode, now, pushes)

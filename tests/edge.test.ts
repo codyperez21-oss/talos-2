@@ -27,6 +27,8 @@ describe('edge function', () => {
   it('rewrites the Supabase function prefix onto /api', () => {
     expect(apiPath('/functions/v1/api/api/v1/ingest')).toBe('/api/v1/ingest')
     expect(apiPath('/functions/v1/api/api/v1/grok-ingest')).toBe('/api/v1/grok-ingest')
+    expect(apiPath('/functions/v1/api/api/v1/grok-ack')).toBe('/api/v1/grok-ack')
+    expect(apiPath('/functions/v1/api/api/v1/grok-decisions')).toBe('/api/v1/grok-decisions')
     expect(apiPath('/functions/v1/api/health')).toBe('/api/health')
     expect(apiPath('/functions/v1/api/api/health')).toBe('/api/health')
     expect(apiPath('/functions/v1/api/public/brand')).toBe('/api/public/brand')

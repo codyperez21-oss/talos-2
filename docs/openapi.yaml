@@ -5,7 +5,8 @@ info:
   description: |
     Versioned HTTP API for the bots. Authenticate with X-Ingest-Key or Authorization Bearer.
     The same operations are mounted at /api/v1/grok-ingest, /api/v1/grok-decisions,
-    /api/v1/grok-bot-messages, and /api/v1/grok-rvltn-clients.
+    /api/v1/grok-bot-messages, and /api/v1/grok-rvltn-clients. Old send acks post to
+    /api/v1/grok-ack.
 servers:
   - url: /api/v1
 paths:
@@ -33,7 +34,14 @@ paths:
                       maxItems: 100
                       items:
                         $ref: "#/components/schemas/Event"
+                    items:
+                      type: array
+                      maxItems: 100
+                      items:
+                        $ref: "#/components/schemas/Event"
                     request_id:
+                      type: string
+                    source:
                       type: string
                     dry_run:
                       type: boolean
@@ -160,6 +168,34 @@ paths:
                         status:
                           type: string
                           enum: [active, repeat, inactive]
+  /grok-ack:
+    post:
+      operationId: grokAck
+      summary: Old send-ack body mapped onto decision_ack
+      parameters:
+        - $ref: "#/components/parameters/IngestKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                request_id:
+                  type: string
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      decision_id: { type: integer }
+                      result: { type: string, enum: [applied, failed, ignored] }
+                      note: { type: string }
+      responses:
+        "200":
+          description: Applied, or rejected per item
+        "401":
+          description: Missing or revoked key
   /sms/webhook:
     post:
       operationId: smsWebhook
@@ -202,8 +238,11 @@ components:
             - draft_ready
             - reply_received
             - lead_reopened
+            - lead_reopen
             - lead_created
             - lead_updated
+            - lead_upsert
+            - lead_event
             - status_change
             - email_sent
             - social_batch_ready

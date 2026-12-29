@@ -2,13 +2,13 @@
 
 Base URL `{API_PUBLIC_URL}/api/v1` when the API is the Supabase function (`https://<project-ref>.supabase.co/functions/v1/api/api/v1`). Locally it is `{APP_URL}/api/v1`. Authenticate with `X-Ingest-Key: talos_…` or `Authorization: Bearer talos_…`. A key is minted in Settings, shown once, and stored as a hash. Each key is bound to one bot. A coordinator key can see every workspace. Any other key can see only the businesses it was given.
 
-The same routes exist with the previous names: `/grok-ingest`, `/grok-decisions`, `/grok-bot-messages`, `/grok-rvltn-clients`.
+The same routes exist with the previous names: `/grok-ingest`, `/grok-decisions`, `/grok-bot-messages`, `/grok-rvltn-clients`. Send acks from the old bots also post to `/grok-ack`.
 
 Rate limit on ingest is 60 requests a minute per key. A limited call returns HTTP 429.
 
 ## `POST /ingest`
 
-The body is one event, an array of up to 100 events, or `{ "events": [], "request_id": "", "dry_run": false, "test": false }`.
+The body is one event, an array of up to 100 events, `{ "events": [], "request_id": "", "dry_run": false, "test": false }`, or the old envelope `{ "request_id": "", "source": "", "items": [] }`. The same `request_id` is idempotent for every envelope.
 
 A malformed body is HTTP 400. A well-formed body is HTTP 200 even when individual events are rejected:
 
@@ -26,15 +26,15 @@ A malformed body is HTTP 400. A well-formed body is HTTP 200 even when individua
 
 `rvltn_appointment_proposed`. `proposal_id`, `client_id`, `start` with an offset. `end` is optional. `session_type` is `training` or `recovery`. `location` is optional. The decision feed later carries `location_source` and never the address.
 
-`draft_ready`. An outreach email draft. The recipient is the lead. An `email` or `to` field on the event is rejected with `recipient_is_lead_record`.
+`draft_ready`. An outreach email draft. The recipient is the lead. An `email` or `to` field on the event is rejected with `recipient_is_lead_record`. `to_email` is accepted and must match the lead. A blocked lead address, or a blocked `to_email`, is rejected with `blocked_address`. The lead key may be `lead_external_id` or `external_id`.
 
 `email_sent`. The bot already sent. Talos records it. If the body hash does not match the approved hash, the draft is marked failed and the queue shows it. The send is still stored, so a mismatched send is visible.
 
-`reply_received`, `lead_reopened`, `lead_created`, `lead_updated`, `status_change`. `hot_opportunity` and `call_ready` mark the lead as needing a decision and can raise a push. The push text does not include the message or an address.
+`reply_received`, `lead_reopened` (alias `lead_reopen`), `lead_created`, `lead_updated`, `lead_upsert`, `status_change`. A `lead_event` with `event_type` is treated as that event. `lead_reopen` needs `new_email`, `reason`, an `http` or `https` `source_url`, and `old_email`. The old address is written to `blocked_addresses`. A lead upsert cannot set `public_email` to a blocked address. `hot_opportunity` and `call_ready` mark the lead as needing a decision and can raise a push. The push text does not include the message or an address.
 
 `social_batch_ready`. Replaces items while the batch is still pending.
 
-`weekly_report`. `title`, `summary`, `metrics` (numbers), `action_items`, `upcoming`, `week_of` as `YYYY-MM-DD`. A decided action item is kept (`item_kept`).
+`weekly_report`. `title`, `summary`, `metrics` (numbers), `action_items`, `upcoming`, `week_of` as `YYYY-MM-DD`. More than 15 action items is rejected. A missing title or summary, a missing item id, or `preview_text` used as `text`, is stored and reported in `alerts[]`. A decided action item is kept (`item_kept`).
 
 `decision_ack`. `{ "type": "decision_ack", "decision_id": 6000000008, "status": "done", "note": "" }`. Status is `done`, `failed`, `in_progress`, or `skipped`. `applied` maps to `done` and `ignored` maps to `skipped` (`legacy_status_mapped`). One ack removes the decision from the feed, including `in_progress`. A second ack is a duplicate.
 
@@ -64,7 +64,7 @@ A coordinator may name `business` (the slug) when more than one workspace of tha
 
 ## `GET /decisions`
 
-Returns the open decisions and stamps `picked_up_at` on the first read. Arrays:
+Returns the open decisions and stamps `picked_up_at` on the first read. `GET /grok-decisions` is the same feed. Rows with status `legacy_pending` are omitted, so they are not sendable. `weekly_action_decisions` is the same list as `weekly_decisions`. Arrays:
 
 - `weekly_decisions` from `4000000001`
 - `social_decisions` from `5000000001`
@@ -76,9 +76,13 @@ An approved single-recipient text does not emit `approve_rvltn_text`. After the 
 
 `approve_rvltn_appointment` with `applied: true` means the session already exists. Do not create another. Times are UTC. `location_source` is `proposal`, `edited`, `client_address_on_file`, or `none`.
 
+## `POST /grok-ack`
+
+Old send acks. Body `{ "items": [{ "decision_id", "result", "note" }] }`, or one such object. `result` is `applied`, `failed`, or `ignored`. `applied` maps to `done` and `ignored` maps to `skipped`. The same `request_id` returns the original response.
+
 ## `GET /bot-messages`
 
-`?limit=50` and optional `?to=`. Returns `{ messages: [{ id, to, text, status, client_msg_id, created_at }] }` for rows still `queued`. A coordinator sees every queued message. Another key sees messages addressed to its own bot.
+`?limit=50` and optional `?to=`. Returns `{ messages: [{ id, to, text, status, client_msg_id, created_at }] }` for rows still `queued`. Each row also carries `public_id`, `to_bot`, and `body` for the old poller. A coordinator sees every queued message. Another key sees messages addressed to its own bot. Ack with `bot_message_ack` (`message_id`, or `id` / `public_id`). Polling does not change status.
 
 ## `GET /clients`
 

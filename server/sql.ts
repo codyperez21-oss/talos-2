@@ -57,6 +57,17 @@ export function loadTodayWatchesSql(): string {
   throw new Error('Missing today watches migration')
 }
 
+export function loadTalos1MigrationFieldsSql(): string {
+  const candidates = [
+    fileURLToPath(new URL('./migrations/0007_talos1_migration_fields.sql', import.meta.url)),
+    'server/migrations/0007_talos1_migration_fields.sql',
+  ]
+  for (const path of candidates) {
+    if (existsSync(path)) return readFileSync(path, 'utf8')
+  }
+  throw new Error('Missing Talos 1 migration fields')
+}
+
 export function splitSql(sqlText: string): string[] {
   return sqlText
     .split(/--> statement-breakpoint/g)

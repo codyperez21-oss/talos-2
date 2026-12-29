@@ -21,6 +21,7 @@ import { ackDecision } from './records.ts'
 import { decisions } from '../schema.ts'
 import type { Outcome, PushNote } from './ingest-types.ts'
 import { parseFuture, textField } from './ingest-types.ts'
+import { leadExternalId } from './ingest-legacy.ts'
 
 const LEAD_STATUSES = new Set(['cold', 'contacted', 'warm', 'reopened', 'call_ready', 'hot_opportunity', 'won', 'lost', 'unsubscribed', 'bounced', 'do_not_contact'])
 const PLATFORMS = new Set(['instagram', 'linkedin', 'threads', 'x', 'tiktok'])
@@ -34,20 +35,30 @@ async function leadByExternal(db: Db, tenantId: string, businessId: string, exte
   return (await db.select().from(leads).where(and(eq(leads.tenantId, tenantId), eq(leads.businessId, businessId), eq(leads.externalId, externalId))))[0] ?? null
 }
 
+async function addressBlocked(db: Db, tenantId: string, businessId: string, email: string | null | undefined): Promise<boolean> {
+  const value = email?.trim().toLowerCase() ?? ''
+  if (!value) return false
+  const blocked = await db.select().from(blockedAddresses).where(and(
+    eq(blockedAddresses.tenantId, tenantId), eq(blockedAddresses.businessId, businessId), eq(blockedAddresses.email, value),
+  ))
+  return Boolean(blocked[0])
+}
+
 export async function outreachDraft(db: Db, principal: Principal, event: Record<string, unknown>, testMode: boolean, now: Date, pushes: PushNote[]): Promise<Outcome> {
   if ('email' in event || 'to' in event) return { kind: 'rejected', error: 'recipient_is_lead_record' }
   const business = await outreachOf(db, principal, event)
   if (!business) return { kind: 'rejected', error: 'business_required' }
   const draftKey = typeof event.draft_id === 'string' ? event.draft_id : ''
-  const externalId = typeof event.lead_external_id === 'string' ? event.lead_external_id : ''
+  const externalId = leadExternalId(event)
   if (!DRAFT_ID.test(draftKey)) return { kind: 'rejected', error: 'bad_draft_id' }
   const lead = await leadByExternal(db, principal.tenantId, business.id, externalId)
   if (!lead) return { kind: 'rejected', error: 'unknown_lead', id: draftKey }
   if (!lead.publicEmail) return { kind: 'rejected', error: 'lead_has_no_email', id: draftKey }
-  const blocked = await db.select().from(blockedAddresses).where(and(
-    eq(blockedAddresses.tenantId, principal.tenantId), eq(blockedAddresses.businessId, business.id), eq(blockedAddresses.email, lead.publicEmail.toLowerCase()),
-  ))
-  if (blocked[0]) return { kind: 'rejected', error: 'blocked_address', id: draftKey }
+  const toEmail = typeof event.to_email === 'string' ? event.to_email.trim().toLowerCase() : ''
+  if (toEmail && toEmail !== lead.publicEmail.trim().toLowerCase()) return { kind: 'rejected', error: 'recipient_mismatch', id: draftKey }
+  if (await addressBlocked(db, principal.tenantId, business.id, lead.publicEmail) || await addressBlocked(db, principal.tenantId, business.id, toEmail)) {
+    return { kind: 'rejected', error: 'blocked_address', id: draftKey }
+  }
   const draftText = textField(event.draft_text, 8000)
   if (!draftText) return { kind: 'rejected', error: 'bad_text', id: draftKey }
   const alerts: string[] = []
@@ -88,7 +99,7 @@ export async function outreachDraft(db: Db, principal: Principal, event: Record<
 export async function replyReceived(db: Db, principal: Principal, event: Record<string, unknown>, testMode: boolean, now: Date, pushes: PushNote[]): Promise<Outcome> {
   const business = await outreachOf(db, principal, event)
   if (!business) return { kind: 'rejected', error: 'business_required' }
-  const lead = await leadByExternal(db, principal.tenantId, business.id, typeof event.lead_external_id === 'string' ? event.lead_external_id : '')
+  const lead = await leadByExternal(db, principal.tenantId, business.id, leadExternalId(event))
   if (!lead) return { kind: 'rejected', error: 'unknown_lead' }
   const reply = textField(event.reply_text, 8000)
   if (!reply) return { kind: 'rejected', error: 'bad_text' }
@@ -101,7 +112,7 @@ export async function replyReceived(db: Db, principal: Principal, event: Record<
   return { kind: 'accepted', id: lead.externalId }
 }
 
-export async function reopenLead(db: Db, tenantId: string, leadId: string, newEmail: string, reason: string, sourceUrl: string, source: string, now: Date): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function reopenLead(db: Db, tenantId: string, leadId: string, newEmail: string, reason: string, sourceUrl: string, source: string, now: Date, oldEmail?: string | null): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) return { ok: false, error: 'bad_email' }
   if (!reason.trim() || reason.length > 280) return { ok: false, error: 'bad_reason' }
   let url: URL
@@ -113,9 +124,13 @@ export async function reopenLead(db: Db, tenantId: string, leadId: string, newEm
   const blocked = await db.select().from(blockedAddresses).where(and(eq(blockedAddresses.tenantId, tenantId), eq(blockedAddresses.businessId, lead.businessId), eq(blockedAddresses.email, email)))
   if (blocked[0]) return { ok: false, error: 'blocked_address' }
   const previous = lead.publicEmail?.trim().toLowerCase() ?? ''
-  if (previous && previous !== email) {
+  const namedOld = typeof oldEmail === 'string' ? oldEmail.trim().toLowerCase() : ''
+  if (namedOld && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(namedOld)) return { ok: false, error: 'bad_email' }
+  if (namedOld && previous && namedOld !== previous) return { ok: false, error: 'old_email_mismatch' }
+  const block = namedOld || previous
+  if (block && block !== email) {
     await db.insert(blockedAddresses).values({
-      id: id(), tenantId, businessId: lead.businessId, email: previous, reason: `Replaced after bounce: ${reason.trim()}`.slice(0, 200),
+      id: id(), tenantId, businessId: lead.businessId, email: block, reason: `Replaced after bounce: ${reason.trim()}`.slice(0, 200),
     }).onConflictDoNothing()
   }
   await db.update(leads).set({ publicEmail: email, status: 'reopened', wasReopened: true, needsDecision: true, updatedAt: now }).where(eq(leads.id, lead.id))
@@ -126,10 +141,12 @@ export async function reopenLead(db: Db, tenantId: string, leadId: string, newEm
 export async function leadReopened(db: Db, principal: Principal, event: Record<string, unknown>, now: Date): Promise<Outcome> {
   const business = await outreachOf(db, principal, event)
   if (!business) return { kind: 'rejected', error: 'business_required' }
-  const externalId = typeof event.lead_external_id === 'string' ? event.lead_external_id : ''
+  const externalId = leadExternalId(event)
   const lead = await leadByExternal(db, principal.tenantId, business.id, externalId)
   if (!lead) return { kind: 'rejected', error: 'unknown_lead' }
-  const result = await reopenLead(db, principal.tenantId, lead.id, String(event.new_email ?? ''), String(event.reason ?? ''), String(event.source_url ?? ''), principal.botSlug ?? 'bot', now)
+  const oldEmail = typeof event.old_email === 'string' ? event.old_email : ''
+  if (!oldEmail.trim()) return { kind: 'rejected', error: 'bad_email', id: externalId }
+  const result = await reopenLead(db, principal.tenantId, lead.id, String(event.new_email ?? ''), String(event.reason ?? ''), String(event.source_url ?? ''), principal.botSlug ?? 'bot', now, oldEmail)
   if (!result.ok) return { kind: 'rejected', error: result.error, id: externalId }
   return { kind: 'accepted', id: externalId }
 }
@@ -144,6 +161,7 @@ export async function upsertLead(db: Db, principal: Principal, event: Record<str
   if (!LEAD_STATUSES.has(status)) return { kind: 'rejected', error: 'bad_status', id: externalId }
   const email = typeof event.public_email === 'string' ? event.public_email.trim().toLowerCase() : null
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { kind: 'rejected', error: 'bad_email', id: externalId }
+  if (email && await addressBlocked(db, principal.tenantId, business.id, email)) return { kind: 'rejected', error: 'blocked_address', id: externalId }
   const fields = {
     practiceName, city: textField(event.city, 120), territory: textField(event.territory, 120), status,
     medicalDirector: textField(event.medical_director, 200), publicEmail: email, phone: textField(event.phone, 40),
@@ -166,7 +184,7 @@ export async function upsertLead(db: Db, principal: Principal, event: Record<str
 export async function statusChange(db: Db, principal: Principal, event: Record<string, unknown>, testMode: boolean, now: Date, pushes: PushNote[]): Promise<Outcome> {
   const business = await outreachOf(db, principal, event)
   if (!business) return { kind: 'rejected', error: 'business_required' }
-  const externalId = typeof event.lead_external_id === 'string' ? event.lead_external_id : ''
+  const externalId = leadExternalId(event)
   const lead = await leadByExternal(db, principal.tenantId, business.id, externalId)
   if (!lead) return { kind: 'rejected', error: 'unknown_lead' }
   const status = typeof event.new_status === 'string' ? event.new_status : ''
@@ -181,7 +199,7 @@ export async function statusChange(db: Db, principal: Principal, event: Record<s
 export async function emailSent(db: Db, principal: Principal, event: Record<string, unknown>, now: Date): Promise<Outcome> {
   const business = await outreachOf(db, principal, event)
   if (!business) return { kind: 'rejected', error: 'business_required' }
-  const externalId = typeof event.lead_external_id === 'string' ? event.lead_external_id : ''
+  const externalId = leadExternalId(event)
   const lead = await leadByExternal(db, principal.tenantId, business.id, externalId)
   if (!lead) return { kind: 'rejected', error: 'unknown_lead' }
   const draftKey = typeof event.draft_id === 'string' ? event.draft_id : ''
@@ -265,8 +283,9 @@ export async function decisionAck(db: Db, principal: Principal, event: Record<st
   if (!Number.isInteger(decisionId)) return { kind: 'rejected', error: 'bad_decision_id' }
   const note = event.note == null ? null : textField(event.note, 500)
   if (event.note != null && (note == null || /[@]|\d{3}[-.\s)]\d{3}/.test(note))) return { kind: 'rejected', error: 'bad_note' }
-  if (typeof event.status !== 'string') return { kind: 'rejected', error: 'bad_status' }
-  const result = await ackDecision(db, principal, decisionId, event.status, note, now)
+  const rawStatus = typeof event.status === 'string' ? event.status : typeof event.result === 'string' ? event.result : ''
+  if (!rawStatus) return { kind: 'rejected', error: 'bad_status' }
+  const result = await ackDecision(db, principal, decisionId, rawStatus, note, now)
   if (result.result === 'duplicate') return { kind: 'duplicate', id: String(decisionId) }
   if (result.result !== 'ok') return { kind: 'rejected', error: result.result === 'bad_status' ? 'bad_status' : result.result, id: String(decisionId) }
   const decision = (await db.select().from(decisions).where(eq(decisions.id, decisionId)))[0]
@@ -284,14 +303,19 @@ export async function weeklyReport(db: Db, principal: Principal, event: Record<s
   if (bot.businessId && !canBusiness(principal, bot.businessId)) return { kind: 'rejected', error: 'forbidden' }
   const weekOf = typeof event.week_of === 'string' ? event.week_of : ''
   if (!/^\d{4}-\d{2}-\d{2}$/.test(weekOf)) return { kind: 'rejected', error: 'bad_week' }
-  const summary = textField(event.summary, 8000)
+  const alerts: string[] = []
+  let summary = textField(event.summary, 8000)
   if (event.summary != null && summary == null) return { kind: 'rejected', error: 'bad_summary' }
+  if (event.summary == null) {
+    summary = ''
+    alerts.push('summary_defaulted')
+  }
   const metrics = metricBag(event.metrics)
   const prev = metricBag(event.prev_metrics ?? {})
   if (metrics === 'bad' || prev === 'bad') return { kind: 'rejected', error: 'bad_metrics' }
-  const alerts: string[] = []
   const items = Array.isArray(event.action_items) ? event.action_items : []
-  if (items.length > 30) return { kind: 'rejected', error: 'bad_items' }
+  if (items.length > 15) return { kind: 'rejected', error: 'bad_items' }
+  if (event.title == null || event.title === '') alerts.push('title_defaulted')
   const upcoming: { at: string; label: string }[] = []
   for (const entry of Array.isArray(event.upcoming) ? event.upcoming : []) {
     const row = asRecord(entry)
@@ -313,26 +337,29 @@ export async function weeklyReport(db: Db, principal: Principal, event: Record<s
   }
   for (let index = 0; index < items.length; index += 1) {
     const item = asRecord(items[index])
-    if (!item || typeof item.text !== 'string' || item.text.length > 2000) return { kind: 'rejected', error: 'bad_items' }
+    const text = item && typeof item.text === 'string' ? item.text : item && typeof item.preview_text === 'string' ? item.preview_text : null
+    if (!item || text == null || text.length > 2000) return { kind: 'rejected', error: 'bad_items' }
+    if (typeof item.text !== 'string' && typeof item.preview_text === 'string') alerts.push('text_from_preview')
     if (item.kind !== 'approve' && item.kind !== 'decide' && item.kind !== 'fyi') return { kind: 'rejected', error: 'bad_items' }
     const itemKey = typeof item.id === 'string' ? item.id.slice(0, 80) : `item-${index + 1}`
+    if (typeof item.id !== 'string') alerts.push('item_id_defaulted')
     const current = (await db.select().from(actionItems).where(and(eq(actionItems.reportId, reportId), eq(actionItems.itemKey, itemKey))))[0]
     if (current?.decision) { alerts.push('item_kept'); continue }
     const due = typeof item.due_at === 'string' ? new Date(item.due_at) : null
     if (!current) {
       await db.insert(actionItems).values({
         id: id(), tenantId: principal.tenantId, businessId: bot.businessId, reportId, itemKey, sourceBot: slug, weekOf,
-        kind: item.kind, text: item.text, options: Array.isArray(item.options) ? item.options as { id: string; label: string }[] : null,
+        kind: item.kind, text, options: Array.isArray(item.options) ? item.options as { id: string; label: string }[] : null,
         dueAt: due && !Number.isNaN(due.getTime()) ? due : null,
       })
-    } else await db.update(actionItems).set({ text: item.text, kind: item.kind }).where(eq(actionItems.id, current.id))
+    } else await db.update(actionItems).set({ text, kind: item.kind }).where(eq(actionItems.id, current.id))
   }
   await touchBot(db, principal.tenantId, slug, 'report')
   return { kind: 'accepted', id: `${slug}:${weekOf}`, alerts }
 }
 
 export async function messageAck(db: Db, principal: Principal, event: Record<string, unknown>, now: Date): Promise<Outcome> {
-  const messageId = typeof event.message_id === 'string' ? event.message_id : ''
+  const messageId = typeof event.message_id === 'string' ? event.message_id : typeof event.id === 'string' ? event.id : typeof event.public_id === 'string' ? event.public_id : ''
   const message = (await db.select().from(botMessages).where(and(eq(botMessages.id, messageId), eq(botMessages.tenantId, principal.tenantId))))[0]
   if (!message) return { kind: 'rejected', error: 'not_found' }
   if (principal.botSlug && message.toBot !== principal.botSlug && !canBusiness(principal, '') && !principal.coordinator && !principal.scopes.includes('coordinator')) {

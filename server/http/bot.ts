@@ -8,8 +8,9 @@ import { hitLimit } from '../domain/auth.ts'
 import { ingest } from '../domain/ingest.ts'
 import { applySmsWebhook } from '../domain/sms.ts'
 import { openDecisions } from '../domain/records.ts'
-import { apiKeys, botMessages, bots, clients, packages, practiceSessions, tenants } from '../schema.ts'
+import { apiKeys, botMessages, bots, clients, leadEvents, leads, packages, practiceSessions, tenants } from '../schema.ts'
 import { getSecret } from '../domain/records.ts'
+import { parseAckBody } from '../domain/ingest-legacy.ts'
 
 async function principal(db: Db, c: Context): Promise<Principal | 'limited' | null> {
   const header = c.req.header('x-ingest-key') || c.req.header('authorization')?.replace(/^Bearer\s+/i, '') || ''
@@ -49,14 +50,38 @@ function mountBot(app: Hono, getDb: () => Promise<Db>, paths: { ingest: string; 
     if (who === 'limited') return c.json({ error: 'rate_limited' }, 429)
     if (!who) return c.json({ error: 'unauthorized' }, 401)
     const rows = await openDecisions(db, who, new Date())
-    const item = (row: (typeof rows)[number]) => ({ ...row.payload, decision_id: row.id, kind: row.kind })
-    const grouped = {
-      weekly_decisions: rows.filter((row) => row.id >= 4_000_000_001 && row.id < 5_000_000_001).map(item),
-      social_decisions: rows.filter((row) => row.id >= 5_000_000_001 && row.id < 6_000_000_001).map(item),
-      rvltn_decisions: rows.filter((row) => row.id >= 6_000_000_001 && row.id < 7_000_000_001).map(item),
-      outreach_decisions: rows.filter((row) => row.id >= 7_000_000_001).map(item),
+    const leadIds = rows.filter((row) => row.entityType === 'lead' && row.entityId).map((row) => row.entityId as string)
+    const leadRows = leadIds.length ? await db.select().from(leads).where(inArray(leads.id, leadIds)) : []
+    const leadById = new Map(leadRows.map((row) => [row.id, row]))
+    const draftKeys = rows.map((row) => typeof row.payload.draft_event_id === 'string' ? row.payload.draft_event_id : '').filter(Boolean)
+    const draftRows = draftKeys.length ? await db.select().from(leadEvents).where(inArray(leadEvents.id, draftKeys)) : []
+    const draftById = new Map(draftRows.map((row) => [row.id, row]))
+    const item = (row: (typeof rows)[number]) => {
+      const lead = row.entityType === 'lead' && row.entityId ? leadById.get(row.entityId) : undefined
+      const draft = typeof row.payload.draft_event_id === 'string' ? draftById.get(row.payload.draft_event_id) : undefined
+      return {
+        ...row.payload,
+        decision_id: row.id,
+        kind: row.kind,
+        decision: row.kind,
+        external_id: lead?.externalId ?? row.payload.external_id ?? null,
+        lead_external_id: lead?.externalId ?? row.payload.lead_external_id ?? null,
+        draft_text: draft?.draftText ?? row.payload.draft_text ?? null,
+        status: row.status,
+      }
     }
-    return c.json({ ...grouped, decisions: rows.map(item) })
+    const weekly = rows.filter((row) => row.kind === 'weekly_decision' || (row.id >= 4_000_000_001 && row.id < 5_000_000_001)).map(item)
+    const social = rows.filter((row) => row.kind === 'social_decision' || (row.id >= 5_000_000_001 && row.id < 6_000_000_001)).map(item)
+    const rvltn = rows.filter((row) => row.kind.startsWith('approve_rvltn_') || row.kind === 'rvltn_text_result' || (row.id >= 6_000_000_001 && row.id < 7_000_000_001)).map(item)
+    const outreach = rows.filter((row) => ['send_followup', 'approve_outreach', 'hold', 'skip', 'mark_won', 'mark_lost', 'lead_decision', 'outreach_batch'].includes(row.kind) || row.id >= 7_000_000_001).map(item)
+    return c.json({
+      weekly_decisions: weekly,
+      weekly_action_decisions: weekly,
+      social_decisions: social,
+      rvltn_decisions: rvltn,
+      outreach_decisions: outreach,
+      decisions: rows.map(item),
+    })
   })
 
   app.get(paths.messages, async (c) => {
@@ -74,7 +99,7 @@ function mountBot(app: Hono, getDb: () => Promise<Db>, paths: { ingest: string; 
     }).slice(0, limit)
     return c.json({
       messages: visible.map((row) => ({
-        id: row.id, to: row.toBot, text: row.text, status: row.status, client_msg_id: row.clientMsgId, created_at: row.createdAt.toISOString(),
+        id: row.id, public_id: row.id, to: row.toBot, to_bot: row.toBot, text: row.text, body: row.text, status: row.status, client_msg_id: row.clientMsgId, created_at: row.createdAt.toISOString(),
       })),
     })
   })
@@ -105,6 +130,19 @@ function mountBot(app: Hono, getDb: () => Promise<Db>, paths: { ingest: string; 
 export function registerBotRoutes(app: Hono, getDb: () => Promise<Db>): void {
   mountBot(app, getDb, { ingest: '/api/v1/ingest', decisions: '/api/v1/decisions', messages: '/api/v1/bot-messages', clients: '/api/v1/clients' })
   mountBot(app, getDb, { ingest: '/api/v1/grok-ingest', decisions: '/api/v1/grok-decisions', messages: '/api/v1/grok-bot-messages', clients: '/api/v1/grok-rvltn-clients' })
+
+  app.post('/api/v1/grok-ack', async (c) => {
+    const db = await getDb()
+    const who = await principal(db, c)
+    if (who === 'limited') return c.json({ error: 'rate_limited' }, 429)
+    if (!who) return c.json({ error: 'unauthorized' }, 401)
+    const body = await c.req.json().catch(() => null)
+    const parsed = parseAckBody(body)
+    if ('error' in parsed) return c.json({ error: parsed.error }, 400)
+    const result = await ingest(db, who, { request_id: parsed.requestId ?? undefined, events: parsed.events })
+    if ('error' in result && !('accepted' in result)) return c.json({ error: result.error }, 400)
+    return c.json(result)
+  })
 
   app.post('/api/v1/sms/webhook', async (c) => {
     const db = await getDb()
