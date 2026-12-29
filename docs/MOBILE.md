@@ -8,7 +8,7 @@ A TWA is the smaller step. Bubblewrap (or PWABuilder) points a thin Android shel
 
 - The origin in `APP_URL` must be the Digital Asset Links origin. Host `/.well-known/assetlinks.json` for the package name you choose. Talos does not generate that file, because the package name is a store decision.
 - `display: standalone` and a maskable icon are already the direction of `public/manifest.webmanifest`. Add 192 and 512 PNG icons before you submit. The SVG icon is enough for the browser.
-- Cookie sessions survive inside the TWA because it is the same origin. The device PIN stays in this origin’s storage.
+- A remembered device token in this origin’s storage survives inside the TWA, including a home-screen launch.
 - Web Push needs the VAPID keys and a granted notification permission. A TWA does not add a second push channel.
 - SMS stays in the separate gateway app. The TWA does not read the SIM.
 

@@ -14,6 +14,36 @@ import { audit } from './records.ts'
 
 const PIN_RE = /^\d{4,6}$/
 
+export const SESSION_TTL_MS = 180 * 24 * 60 * 60 * 1000
+export const SESSION_COOKIE_MAX_AGE = 180 * 24 * 60 * 60
+const SLIDE_AFTER_MS = 60 * 60 * 1000
+const EXPLICIT_LOCK = 0
+
+export function deviceLabel(userAgent: string | undefined): string {
+  const ua = userAgent ?? ''
+  const device = /iPhone/i.test(ua) ? 'iPhone'
+    : /iPad/i.test(ua) ? 'iPad'
+    : /Android/i.test(ua) ? 'Android'
+    : /Mac OS X|Macintosh/i.test(ua) ? 'Mac'
+    : /Windows/i.test(ua) ? 'Windows'
+    : /Linux/i.test(ua) ? 'Linux'
+    : 'This device'
+  const browser = /Edg\//i.test(ua) ? 'Edge'
+    : /CriOS|Chrome\//i.test(ua) ? 'Chrome'
+    : /FxiOS|Firefox\//i.test(ua) ? 'Firefox'
+    : /Safari\//i.test(ua) ? 'Safari'
+    : 'Browser'
+  return `${device} · ${browser}`
+}
+
+function sessionExpiry(now: Date): Date {
+  return new Date(now.getTime() + SESSION_TTL_MS)
+}
+
+function isExplicitlyLocked(unlockedUntil: Date | null): boolean {
+  return Boolean(unlockedUntil && unlockedUntil.getTime() <= EXPLICIT_LOCK)
+}
+
 export async function hitLimit(db: Db, key: string, limit: number, windowMs: number, now = new Date()): Promise<{ ok: true } | { ok: false; retryAfter: number }> {
   const rows = await db.select().from(rateLimits).where(eq(rateLimits.key, key))
   const row = rows[0]
@@ -44,26 +74,30 @@ export async function startMagicLink(db: Db, email: string, now = new Date()): P
   return { token, userId: user.id }
 }
 
-export async function consumeMagicLink(db: Db, token: string, deviceId: string | null, now = new Date()): Promise<{ session: string; userId: string } | null> {
+export async function consumeMagicLink(db: Db, token: string, deviceId: string | null, now = new Date(), label?: string | null): Promise<{ session: string; userId: string } | null> {
   const rows = await db.select().from(magicLinks).where(and(eq(magicLinks.tokenHash, sha256Hex(token)), isNull(magicLinks.usedAt), gt(magicLinks.expiresAt, now)))
   const link = rows[0]
   if (!link) return null
   await db.update(magicLinks).set({ usedAt: now }).where(and(eq(magicLinks.id, link.id), isNull(magicLinks.usedAt)))
-  const session = await openSession(db, link.userId, deviceId, 30 * 60 * 1000, now)
+  const session = await openSession(db, link.userId, deviceId, SESSION_TTL_MS, now, label)
   const user = (await db.select().from(users).where(eq(users.id, link.userId)))[0]
   await audit(db, { tenantId: user.tenantId, actorType: 'user', actorId: user.id, action: 'auth.login', entityType: 'user', entityId: user.id, meta: { method: 'magic' } })
   return { session, userId: link.userId }
 }
 
-export async function openSession(db: Db, userId: string, deviceId: string | null, unlockedMs: number, now = new Date()): Promise<string> {
+export async function openSession(db: Db, userId: string, deviceId: string | null, unlockedMs: number, now = new Date(), label?: string | null): Promise<string> {
   const token = randomToken()
+  const expiresAt = sessionExpiry(now)
+  if (deviceId) await db.delete(authSessions).where(and(eq(authSessions.userId, userId), eq(authSessions.deviceId, deviceId)))
   await db.insert(authSessions).values({
     id: id(),
     userId,
     tokenHash: sha256Hex(token),
     deviceId,
-    unlockedUntil: new Date(now.getTime() + unlockedMs),
-    expiresAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
+    unlockedUntil: new Date(now.getTime() + Math.max(unlockedMs, SESSION_TTL_MS)),
+    expiresAt,
+    lastUsedAt: now,
+    label: label ?? null,
   })
   return token
 }
@@ -75,15 +109,55 @@ export async function sessionFromToken(db: Db, token: string | undefined, now = 
   if (!session || session.expiresAt.getTime() <= now.getTime()) return null
   const user = (await db.select().from(users).where(eq(users.id, session.userId)))[0]
   if (!user) return null
+  const locked = isExplicitlyLocked(session.unlockedUntil)
+  const lastUsed = session.lastUsedAt ?? session.createdAt
+  if (now.getTime() - lastUsed.getTime() >= SLIDE_AFTER_MS) {
+    const expiresAt = sessionExpiry(now)
+    await db.update(authSessions).set({
+      lastUsedAt: now,
+      expiresAt,
+      unlockedUntil: locked ? session.unlockedUntil : expiresAt,
+    }).where(eq(authSessions.id, session.id))
+    session.lastUsedAt = now
+    session.expiresAt = expiresAt
+    if (!locked) session.unlockedUntil = expiresAt
+  }
   const pin = session.deviceId
     ? (await db.select().from(devicePins).where(and(eq(devicePins.userId, user.id), eq(devicePins.deviceId, session.deviceId))))[0]
     : undefined
-  return { session, user, hasPin: Boolean(pin), locked: !session.unlockedUntil || session.unlockedUntil.getTime() <= now.getTime() }
+  return { session, user, hasPin: Boolean(pin), locked }
 }
 
 export async function destroySession(db: Db, token: string | undefined): Promise<void> {
   if (!token) return
   await db.delete(authSessions).where(eq(authSessions.tokenHash, sha256Hex(token)))
+}
+
+export async function destroyAllSessions(db: Db, userId: string): Promise<void> {
+  await db.delete(authSessions).where(eq(authSessions.userId, userId))
+}
+
+export async function listRememberedDevices(db: Db, userId: string, currentSessionId: string, now = new Date()) {
+  const rows = await db.select().from(authSessions).where(eq(authSessions.userId, userId))
+  return rows
+    .filter((row) => row.expiresAt.getTime() > now.getTime())
+    .sort((a, b) => (b.lastUsedAt ?? b.createdAt).getTime() - (a.lastUsedAt ?? a.createdAt).getTime())
+    .map((row) => ({
+      id: row.id,
+      label: row.label || 'Remembered device',
+      deviceId: row.deviceId,
+      createdAt: row.createdAt.toISOString(),
+      lastUsedAt: (row.lastUsedAt ?? row.createdAt).toISOString(),
+      expiresAt: row.expiresAt.toISOString(),
+      current: row.id === currentSessionId,
+    }))
+}
+
+export async function revokeRememberedDevice(db: Db, userId: string, sessionId: string): Promise<boolean> {
+  const rows = await db.select().from(authSessions).where(and(eq(authSessions.id, sessionId), eq(authSessions.userId, userId)))
+  if (!rows[0]) return false
+  await db.delete(authSessions).where(and(eq(authSessions.id, sessionId), eq(authSessions.userId, userId)))
+  return true
 }
 
 export async function lockSession(db: Db, token: string | undefined): Promise<void> {
@@ -115,7 +189,7 @@ export async function unlockWithPin(db: Db, userId: string, deviceId: string, pi
     return { ok: false, error: 'bad_pin', retryAfter: lockedUntil ? 15 * 60 : undefined }
   }
   await db.update(devicePins).set({ fails: 0, lockedUntil: null }).where(eq(devicePins.id, row.id))
-  await db.update(authSessions).set({ unlockedUntil: new Date(now.getTime() + 12 * 60 * 60 * 1000), deviceId }).where(eq(authSessions.tokenHash, sha256Hex(token)))
+  await db.update(authSessions).set({ unlockedUntil: sessionExpiry(now), deviceId }).where(eq(authSessions.tokenHash, sha256Hex(token)))
   return { ok: true }
 }
 
@@ -184,7 +258,7 @@ export async function loginOptions(db: Db, email: string, originHeader: string |
   return options
 }
 
-export async function loginPasskey(db: Db, response: AuthenticationResponseJSON, deviceId: string | null, originHeader: string | undefined, appUrl: string | undefined, now = new Date()) {
+export async function loginPasskey(db: Db, response: AuthenticationResponseJSON, deviceId: string | null, originHeader: string | undefined, appUrl: string | undefined, now = new Date(), label?: string | null) {
   const place = originOf(originHeader, appUrl)
   if (!place) return null
   const stored = (await db.select().from(webauthnCredentials).where(eq(webauthnCredentials.id, response.id)))[0]
@@ -202,7 +276,7 @@ export async function loginPasskey(db: Db, response: AuthenticationResponseJSON,
   if (!verified.verified) return null
   await db.update(webauthnCredentials).set({ counter: verified.authenticationInfo.newCounter }).where(eq(webauthnCredentials.id, stored.id))
   await db.delete(webauthnChallenges).where(eq(webauthnChallenges.id, challenge.id))
-  const session = await openSession(db, stored.userId, deviceId, 12 * 60 * 60 * 1000, now)
+  const session = await openSession(db, stored.userId, deviceId, SESSION_TTL_MS, now, label)
   const user = (await db.select().from(users).where(eq(users.id, stored.userId)))[0]
   await audit(db, { tenantId: user.tenantId, actorType: 'user', actorId: user.id, action: 'auth.login', entityType: 'user', entityId: user.id, meta: { method: 'passkey' } })
   return { session, userId: stored.userId }

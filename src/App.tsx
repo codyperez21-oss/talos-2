@@ -48,7 +48,7 @@ export function App() {
   return (
     <>
     <Atmosphere />
-    <Shell productName={session.productName ?? 'Talos'} tagline={session.tagline ?? ''} demo={session.demo} onLock={() => api('/api/auth/lock', { method: 'POST' }).then(refresh)}>
+    <Shell productName={session.productName ?? 'Talos'} tagline={session.tagline ?? ''} demo={session.demo} onSignOut={() => api('/api/auth/logout', { method: 'POST' }).then(refresh)}>
       <Routes>
         <Route path="/" element={<Today name={session.user?.displayName ?? ''} />} />
         <Route path="/login" element={<Navigate to="/" replace />} />

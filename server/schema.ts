@@ -43,8 +43,10 @@ export const authSessions = pgTable('auth_sessions', {
   deviceId: text('device_id'),
   unlockedUntil: ts('unlocked_until'),
   expiresAt: ts('expires_at').notNull(),
+  lastUsedAt: ts('last_used_at'),
+  label: text('label'),
   createdAt: ts('created_at').notNull().defaultNow(),
-}, (t) => [uniqueIndex('auth_sessions_token').on(t.tokenHash)])
+}, (t) => [uniqueIndex('auth_sessions_token').on(t.tokenHash), index('auth_sessions_user').on(t.userId)])
 
 export const magicLinks = pgTable('magic_links', {
   id: text('id').primaryKey(),

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { api } from '../lib/api'
+import { api, when } from '../lib/api'
 import { resetDemo } from '../lib/demo'
 import { playTone, setSoundEnabled, soundEnabled } from '../lib/sound'
 
@@ -13,6 +13,15 @@ type SettingsData = {
   demo?: boolean
 }
 
+type RememberedDevice = {
+  id: string
+  label: string
+  createdAt: string
+  lastUsedAt: string
+  expiresAt: string
+  current: boolean
+}
+
 export function Settings() {
   const [data, setData] = useState<SettingsData | null>(null)
   const [token, setToken] = useState('')
@@ -21,7 +30,11 @@ export function Settings() {
   const [importResult, setImportResult] = useState('')
   const [pin, setPin] = useState('')
   const [sound, setSound] = useState(() => soundEnabled())
-  const load = () => api<SettingsData>('/api/ui/settings').then(setData)
+  const [devices, setDevices] = useState<RememberedDevice[]>([])
+  const load = () => Promise.all([
+    api<SettingsData>('/api/ui/settings').then(setData),
+    api<{ devices: RememberedDevice[] }>('/api/ui/devices').then((payload) => setDevices(payload.devices)).catch(() => setDevices([])),
+  ])
   useEffect(() => { load() }, [])
   if (!data) return <section className="page"><p className="kicker">Settings</p></section>
   const practice = data.businesses.find((row) => row.kind === 'practice')
@@ -96,6 +109,23 @@ export function Settings() {
         ))}
       </div>
       {token ? <p className="keys">Copy this key now. It will not be shown again.<br /><code>{token}</code></p> : null}
+      <h3>Remembered devices</h3>
+      <p className="muted">This browser stays signed in for 180 days after each visit. Revoke a device to make it sign in again.</p>
+      <div className="list">
+        {devices.map((device) => (
+          <div className="row device-row" key={device.id}>
+            <p>{device.label}{device.current ? ' · this device' : ''}<br /><span className="muted">Last used {when(device.lastUsedAt)}</span></p>
+            <button className="quiet" type="button" onClick={() => api<{ current?: boolean }>(`/api/ui/devices/${device.id}/revoke`, { method: 'POST' }).then((result) => {
+              if (result.current) window.location.assign(import.meta.env.BASE_URL)
+              else load()
+            })}>Revoke</button>
+          </div>
+        ))}
+      </div>
+      <div className="row">
+        <button className="quiet" type="button" onClick={() => api('/api/auth/logout', { method: 'POST' }).then(() => window.location.assign(import.meta.env.BASE_URL))}>Sign out this device</button>
+        <button className="danger" type="button" onClick={() => api('/api/auth/logout-all', { method: 'POST' }).then(() => window.location.assign(import.meta.env.BASE_URL))}>Sign out everywhere</button>
+      </div>
       <h3>Device PIN</h3>
       <form className="row" onSubmit={(event) => { event.preventDefault(); api('/api/auth/pin/setup', { method: 'POST', body: JSON.stringify({ pin }) }).then(() => setPin('')) }}>
         <input className="field" inputMode="numeric" value={pin} onChange={(event) => setPin(event.target.value)} placeholder="4 to 6 digits" />

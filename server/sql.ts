@@ -68,6 +68,17 @@ export function loadTalos1MigrationFieldsSql(): string {
   throw new Error('Missing Talos 1 migration fields')
 }
 
+export function loadRememberedDevicesSql(): string {
+  const candidates = [
+    fileURLToPath(new URL('./migrations/0008_remembered_devices.sql', import.meta.url)),
+    'server/migrations/0008_remembered_devices.sql',
+  ]
+  for (const path of candidates) {
+    if (existsSync(path)) return readFileSync(path, 'utf8')
+  }
+  throw new Error('Missing remembered devices migration')
+}
+
 export function splitSql(sqlText: string): string[] {
   return sqlText
     .split(/--> statement-breakpoint/g)
