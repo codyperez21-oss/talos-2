@@ -35,6 +35,15 @@ function dollars(value: FormDataEntryValue | null): number {
   return Math.round(amount * 100)
 }
 
+function packageAmountCents(value: FormDataEntryValue | null): number | null {
+  if (value == null) return null
+  const raw = String(value).trim()
+  if (!raw) return null
+  const amount = Number(raw)
+  if (!Number.isFinite(amount) || amount < 0) return null
+  return Math.round(amount * 100)
+}
+
 function chipDate(iso: string): string {
   return new Intl.DateTimeFormat('en-US', { month: '2-digit', day: '2-digit', year: '2-digit' }).format(new Date(iso))
 }
@@ -264,7 +273,7 @@ export function ClientPage() {
             const form = new FormData(event.currentTarget)
             save('/api/ui/packages', {
               clientId: id, name: form.get('name'), sessionType: form.get('sessionType'), sessionsPurchased: Number(form.get('sessions')),
-              priceCents: dollars(form.get('amount')), purchasedOn: form.get('start'), notes: form.get('notes'),
+              priceCents: packageAmountCents(form.get('amount')), purchasedOn: form.get('start'), notes: form.get('notes'),
             })
           }}>
             <label>Name<input className="field" name="name" placeholder="Spring block" /></label>

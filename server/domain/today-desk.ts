@@ -2,9 +2,10 @@ import { and, eq } from 'drizzle-orm'
 import { DateTime } from 'luxon'
 import type { Db } from '../db.ts'
 import { id, sha256Hex } from '../lib.ts'
-import { businesses, clients, deskStates, packages, payments, practiceSessions, tenants, textDrafts, watchItems } from '../schema.ts'
+import { businesses, clients, deskStates, packages, practiceSessions, tenants, textDrafts, watchItems } from '../schema.ts'
 import { clinicBook } from './clinic-orders.ts'
 import { loadQueue } from './queue.ts'
+import { practiceRevenue } from './practice-revenue.ts'
 import { outreachBusiness } from './revenue.ts'
 
 const OPEN = new Set(['scheduled', 'confirmed'])
@@ -116,12 +117,9 @@ export async function todayDesk(db: Db, tenantId: string, now = new Date()) {
     kind: 'watch' as const,
   }))
   const visibleFocus = [...focus, ...clinicFocus, ...watchFocus].filter((item) => !hidden.has(item.key))
-  const month = DateTime.fromJSDate(now, { zone }).toFormat('yyyy-MM')
-  const payRows = practice ? await db.select().from(payments).where(and(eq(payments.tenantId, tenantId), eq(payments.businessId, practice.id))) : []
-  const paidThisMonth = payRows.filter((row) => (row.paidOn ?? '').startsWith(month)).reduce((sum, row) => sum + row.paidCents, 0)
-  const packageSales = packs.filter((row) => (row.purchasedOn ?? '').startsWith(month)).reduce((sum, row) => sum + (row.priceCents ?? 0), 0)
-  const travelPackages = packs.reduce((sum, row) => sum + row.travelFeeCents, 0)
-  const travelSessions = sessions.reduce((sum, row) => sum + row.travelFeeCents, 0)
+  const board = await practiceRevenue(db, tenantId, now, 'this')
+  const rvltn = board.rvltn
+  const month = board.currentPeriod
   const repleteMonth = replete
     ? replete.orders.filter((row) => (row.orderDate ?? '').startsWith(month)).reduce((sum, row) => sum + row.earnedCents, 0)
     : 0
@@ -130,22 +128,25 @@ export async function todayDesk(db: Db, tenantId: string, now = new Date()) {
     confirmations: confirmations.filter((row) => !hidden.has(`session:${row.id}`)),
     focus: visibleFocus,
     cards: {
-      revenueCents: paidThisMonth,
-      travelCents: travelPackages + travelSessions,
+      revenueCents: rvltn?.salesCents ?? 0,
+      travelCents: rvltn?.travelCents ?? 0,
       sessions: sessions.filter((row) => OPEN.has(row.status) && row.startsAt.getTime() >= now.getTime()).length,
       renewals: renewals.length,
     },
     revenue: {
       practiceName: practice?.name ?? 'RVLTN Performance',
-      paidCents: paidThisMonth,
-      packageSalesCents: packageSales,
-      payments: payRows.slice().sort((a, b) => (b.paidOn ?? '').localeCompare(a.paidOn ?? '')).slice(0, 12).map((row) => ({
-        id: row.id, client: names.get(row.clientId) ?? 'Client', label: row.label, paidCents: row.paidCents, paidOn: row.paidOn,
+      salesCents: rvltn?.salesCents ?? 0,
+      paidCents: rvltn?.collectedCents ?? 0,
+      packageSalesCents: rvltn?.packageSalesCents ?? 0,
+      travelCents: rvltn?.travelCents ?? 0,
+      unknownPriceCount: rvltn?.unknownPriceCount ?? 0,
+      payments: (rvltn?.payments ?? []).slice(0, 12).map((row) => ({
+        id: row.id, client: row.client, label: row.label, paidCents: row.paidCents, paidOn: row.paidOn,
       })),
-      packages: packs.filter((row) => (row.purchasedOn ?? '').startsWith(month)).map((row) => ({
-        id: row.id, client: names.get(row.clientId) ?? 'Client', sessionType: row.sessionType, priceCents: row.priceCents ?? 0, purchasedOn: row.purchasedOn,
+      packages: (rvltn?.packages ?? []).map((row) => ({
+        id: row.id, client: row.client, sessionType: row.sessionType, priceCents: row.priceCents, purchasedOn: row.purchasedOn,
       })),
-      completedSessions: sessions.filter((row) => row.status === 'completed' && DateTime.fromJSDate(row.startsAt, { zone }).toFormat('yyyy-MM') === month).length,
+      completedSessions: rvltn?.completedSessions ?? 0,
     },
     replete: replete ? {
       name: outreach?.name ?? 'Replete RX',
@@ -153,9 +154,9 @@ export async function todayDesk(db: Db, tenantId: string, now = new Date()) {
       monthCommissionCents: repleteMonth,
     } : null,
     travel: {
-      totalCents: travelPackages + travelSessions,
-      packages: packs.filter((row) => row.travelFeeCents > 0).map((row) => ({ id: row.id, client: names.get(row.clientId) ?? 'Client', travelFeeCents: row.travelFeeCents, sessionType: row.sessionType })),
-      sessions: sessions.filter((row) => row.travelFeeCents > 0).map((row) => ({ id: row.id, client: names.get(row.clientId) ?? 'Client', travelFeeCents: row.travelFeeCents, startsAt: row.startsAt.toISOString() })),
+      totalCents: rvltn?.travelCents ?? 0,
+      packages: packs.filter((row) => (rvltn?.packages ?? []).some((pack) => pack.id === row.id) && row.travelFeeCents > 0).map((row) => ({ id: row.id, client: names.get(row.clientId) ?? 'Client', travelFeeCents: row.travelFeeCents, sessionType: row.sessionType })),
+      sessions: sessions.filter((row) => (rvltn?.travel ?? []).some((item) => item.id === `session:${row.id}`)).map((row) => ({ id: row.id, client: names.get(row.clientId) ?? 'Client', travelFeeCents: row.travelFeeCents, startsAt: row.startsAt.toISOString() })),
     },
     sessions: {
       upcoming: sessions.filter((row) => OPEN.has(row.status) && row.startsAt.getTime() >= now.getTime() - 3600000).sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime()).slice(0, 12).map((row) => sessionView(row, names, zone)),

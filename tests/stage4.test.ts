@@ -33,12 +33,12 @@ describe('stage 4 today and watches', () => {
       const packageId = id()
       await world.db.insert(practiceSessions).values({
         id: sessionId, tenantId: world.tenantId, businessId: world.practiceId, clientId: world.clientId,
-        startsAt: new Date(Date.now() + 3 * 3600000), sessionType: 'recovery', status: 'scheduled', travelFeeCents: 2500,
+        startsAt: new Date(), sessionType: 'recovery', status: 'scheduled', travelFeeCents: 2500,
       })
       await world.db.insert(packages).values({
         id: packageId, tenantId: world.tenantId, businessId: world.practiceId, clientId: world.clientId,
         sessionType: 'recovery', sessionsPurchased: 4, sessionsUsed: 3, priceCents: 80000, travelFeeCents: 1500,
-        purchasedOn: '2026-12-01', renewalStatus: 'active',
+        purchasedOn: paidOn, renewalStatus: 'active',
       })
       await world.db.insert(payments).values({
         id: id(), tenantId: world.tenantId, businessId: world.practiceId, clientId: world.clientId,
