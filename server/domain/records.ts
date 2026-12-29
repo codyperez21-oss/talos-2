@@ -137,18 +137,19 @@ export async function ackDecision(db: Db, principal: Principal, decisionId: numb
   if (!row) return { result: 'missing', legacy: mapped.legacy }
   if (row.businessId && !canBusiness(principal, row.businessId)) return { result: 'forbidden', legacy: mapped.legacy }
   if (row.status === 'acked') return { result: 'duplicate', legacy: mapped.legacy }
+  if (row.status !== 'open' && row.status !== 'legacy_pending') return { result: 'missing', legacy: mapped.legacy }
   await db.update(decisions).set({
     status: 'acked',
     ackedAt: now,
     ackStatus: mapped.status,
     ackNote: note,
-  }).where(and(eq(decisions.id, decisionId), eq(decisions.status, 'open')))
+  }).where(and(eq(decisions.id, decisionId), eq(decisions.tenantId, principal.tenantId)))
   return { result: 'ok', legacy: mapped.legacy }
 }
 
 export async function openDecisions(db: Db, principal: Principal, now: Date) {
   const rows = await db.select().from(decisions).where(and(eq(decisions.tenantId, principal.tenantId), eq(decisions.status, 'open'), eq(decisions.testMode, false)))
-  const visible = rows.filter((row) => !row.businessId || canBusiness(principal, row.businessId))
+  const visible = rows.filter((row) => row.status === 'open' && (!row.businessId || canBusiness(principal, row.businessId)))
   const fresh = visible.filter((row) => !row.pickedUpAt)
   if (fresh.length) {
     for (const row of fresh) {

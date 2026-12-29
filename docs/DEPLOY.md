@@ -119,6 +119,7 @@ These paths are the same as before:
 - `GET /decisions` and `GET /grok-decisions`
 - `GET /bot-messages` and `GET /grok-bot-messages`
 - `GET /clients` and `GET /grok-rvltn-clients`
+- `POST /grok-ack`
 - `POST /sms/webhook`
 
 Mint keys from Settings after you are signed in on the live site. The static demo refuses to mint keys. Point each bot at the base URL above and send `X-Ingest-Key`.

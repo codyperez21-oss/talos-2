@@ -66,7 +66,16 @@ Client texts have one path. A draft is approved, the server waits out the undo w
 
 ## How a bot connects
 
-Create a key in Settings. It is shown once and stored as a SHA-256 hash. Send it as `X-Ingest-Key` or `Authorization: Bearer`.
+Mint one key per bot. Sign in, open Settings, and press **New {bot} key**. The live token is shown once. Copy it then. Talos stores only the SHA-256 hex digest of the full token in `api_keys.hash`, plus a short `prefix` for the Settings list. The raw key is not written to the database, logs, or git.
+
+Every bot key starts with `talos_`. The mint format is `talos_<prefix>_<secret>`: `prefix` is 8 hex characters and `secret` is 24 random bytes in base64url. A request authenticates with `X-Ingest-Key: talos_…` or `Authorization: Bearer talos_…`. The API hashes the presented value and looks up that digest. A missing, revoked, or non-`talos_` value is HTTP 401. The old Talos ingest key does not work here.
+
+Scopes live in `api_keys.scopes`:
+
+- `ingest` is the default for a bot that belongs to one workspace. The key can write and read only that bot's businesses (`business_ids`).
+- `coordinator` is the default when the bot is marked coordinator (Hermes). A coordinator key can see every workspace. Use one coordinator key for Hermes, and a separate key for Apollo, Endeavour, Pheme, or any other bot that posts on its own.
+
+Revoke a key from Settings when a bot is retired. Mint a replacement rather than sharing one key across bots. RVLTN practice data and Replete RX outreach data stay in separate workspaces, and a scoped key cannot cross that line.
 
 Base URL: `{API_PUBLIC_URL}/api/v1` in production, which is `https://<project-ref>.supabase.co/functions/v1/api/api/v1`. Locally, with no `API_PUBLIC_URL`, it is `{APP_URL}/api/v1`.
 
@@ -74,8 +83,15 @@ The previous paths still answer, so a bot can switch by changing host and key:
 
 - `POST /api/v1/ingest` and `POST /api/v1/grok-ingest`
 - `GET /api/v1/decisions` and `GET /api/v1/grok-decisions`
+- `POST /api/v1/grok-ack` for the old send-ack body `{ "items": [{ "decision_id", "result", "note" }] }`
 - `GET /api/v1/bot-messages` and `GET /api/v1/grok-bot-messages`
 - `GET /api/v1/clients` and `GET /api/v1/grok-rvltn-clients`
+
+`POST /grok-ingest` accepts the old envelope `{ "request_id", "source", "items": [...] }` as well as `events`, a plain array, or a single event. Apollo may still send `lead_upsert`, `lead_event` with `event_type`, `external_id`, `lead_reopen`, `draft_ready` with `to_email`, `reply_received`, `weekly_report`, and `decision_ack`. A draft or lead upsert cannot use an address in `blocked_addresses`. Weekly reports reject more than 15 action items. Soft corrections come back in `alerts[]`.
+
+`GET /grok-decisions` returns Talos 2 decisions that are still `open`. Rows stored as `legacy_pending` stay off that feed, so a bot is not asked to send them. Approvals stay with Cody. Talos does not send outreach email.
+
+The review queue (`/grok-review-requests`, `/grok-review-result`) is retired and is not mounted.
 
 The contract, including `dry_run`, `request_id`, `rejected[]`, and `alerts[]`, is in [docs/API.md](docs/API.md) and [docs/openapi.yaml](docs/openapi.yaml).
 

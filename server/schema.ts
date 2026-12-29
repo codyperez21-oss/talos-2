@@ -351,6 +351,8 @@ export const clinics = pgTable('clinics', {
   relationshipSummary: text('relationship_summary'),
   lastTouchAt: ts('last_touch_at'),
   shareGroupId: text('share_group_id'),
+  snoozedUntil: ts('snoozed_until'),
+  nextScheduledTouchpoint: ts('next_scheduled_touchpoint'),
   createdAt: ts('created_at').notNull().defaultNow(),
 }, (t) => [uniqueIndex('clinics_external').on(t.tenantId, t.businessId, t.externalId)])
 
@@ -668,6 +670,7 @@ export const nidoItems = pgTable('nido_items', {
   status: text('status').notNull().default('pending'),
   sortOrder: integer('sort_order').notNull().default(0),
   externalId: text('external_id'),
+  phase: text('phase'),
   createdAt: ts('created_at').notNull().defaultNow(),
 }, (t) => [uniqueIndex('nido_items_external').on(t.tenantId, t.externalId)])
 

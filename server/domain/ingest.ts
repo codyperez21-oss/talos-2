@@ -4,6 +4,7 @@ import { REQUEST_ID, asRecord, id } from '../lib.ts'
 import { ingestReceipts } from '../schema.ts'
 import type { Principal } from './access.ts'
 import { handleIngestEvent, type Outcome, type PushNote } from './ingest-events.ts'
+import { normalizeLegacyEvent } from './ingest-legacy.ts'
 
 export type { PushNote } from './ingest-events.ts'
 
@@ -25,16 +26,22 @@ class DryRunStop extends Error {
   }
 }
 
-export function parseIngestBody(body: unknown): { requestId: string | null; dryRun: boolean; test: boolean; events: Record<string, unknown>[] } | { error: string } {
+function readEvents(entries: unknown[]): Record<string, unknown>[] | { error: string } {
+  if (entries.length > 100) return { error: 'too_many_events' }
+  const events: Record<string, unknown>[] = []
+  for (const entry of entries) {
+    const item = asRecord(entry)
+    if (!item) return { error: 'bad_body' }
+    events.push(item)
+  }
+  return events
+}
+
+export function parseIngestBody(body: unknown): { requestId: string | null; dryRun: boolean; test: boolean; source: string | null; events: Record<string, unknown>[] } | { error: string } {
   if (Array.isArray(body)) {
-    if (body.length > 100) return { error: 'too_many_events' }
-    const events: Record<string, unknown>[] = []
-    for (const entry of body) {
-      const record = asRecord(entry)
-      if (!record) return { error: 'bad_body' }
-      events.push(record)
-    }
-    return { requestId: null, dryRun: false, test: false, events }
+    const events = readEvents(body)
+    if ('error' in events) return events
+    return { requestId: null, dryRun: false, test: false, source: null, events: events.map((event) => normalizeLegacyEvent(event, null)) }
   }
   const record = asRecord(body)
   if (!record) return { error: 'bad_body' }
@@ -42,17 +49,14 @@ export function parseIngestBody(body: unknown): { requestId: string | null; dryR
   if (requestId && !REQUEST_ID.test(requestId)) return { error: 'bad_request_id' }
   const dryRun = record.dry_run === true
   const test = record.test === true
-  if (Array.isArray(record.events)) {
-    if (record.events.length > 100) return { error: 'too_many_events' }
-    const events: Record<string, unknown>[] = []
-    for (const entry of record.events) {
-      const item = asRecord(entry)
-      if (!item) return { error: 'bad_body' }
-      events.push(item)
-    }
-    return { requestId, dryRun, test, events }
+  const source = typeof record.source === 'string' ? record.source : null
+  const batch = Array.isArray(record.events) ? record.events : Array.isArray(record.items) ? record.items : null
+  if (batch) {
+    const events = readEvents(batch)
+    if ('error' in events) return events
+    return { requestId, dryRun, test, source, events: events.map((event) => normalizeLegacyEvent(event, source)) }
   }
-  if (typeof record.type === 'string') return { requestId, dryRun, test, events: [record] }
+  if (typeof record.type === 'string') return { requestId, dryRun, test, source, events: [normalizeLegacyEvent(record, source)] }
   return { error: 'bad_body' }
 }
 
