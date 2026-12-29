@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, lte } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import type { Db } from '../db.ts'
-import { containsContact, id, isDemoBuild, mintApiKey, sha256Hex, toE164 } from '../lib.ts'
+import { civilDate, containsContact, id, isDemoBuild, mintApiKey, sha256Hex, toE164 } from '../lib.ts'
 import { readRuntimeEnv } from '../runtime-env.ts'
 import { decide, undoApproval } from '../domain/approvals.ts'
 import { listChat, postChat } from '../domain/chat.ts'
@@ -41,6 +41,14 @@ function sessionStatus(value: unknown): string | null {
   if (value === 'completed' || value === 'scheduled' || value === 'confirmed' || value === 'canceled' || value === 'no_show') return value
   if (value === 'cancelled') return 'canceled'
   return null
+}
+
+function packagePriceCents(value: unknown): number | null {
+  if (value == null) return null
+  if (typeof value === 'string' && value.trim() === '') return null
+  const amount = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(amount)) return null
+  return Math.round(amount)
 }
 
 async function shiftUsed(db: Db, packageId: string | null, delta: number) {
@@ -284,12 +292,14 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const notes = typeof body?.notes === 'string' ? body.notes.trim().slice(0, 500) : ''
     const note = [label && label !== 'training' && label !== 'recovery' ? label : '', notes].filter(Boolean).join(' — ') || null
     const packageId = id()
+    const tenant = (await db.select().from(tenants).where(eq(tenants.id, who.user.tenantId)))[0]
+    const zone = tenant?.timezone ?? 'America/New_York'
     await db.insert(packages).values({
       id: packageId, tenantId: who.user.tenantId, businessId: client.businessId, clientId: client.id,
       sessionType: body?.sessionType === 'training' || label === 'training' ? 'training' : 'recovery',
       sessionsPurchased: purchased, sessionsUsed: Number(body?.sessionsUsed) || 0,
-      priceCents: Number(body?.priceCents) || null, travelFeeCents: Number(body?.travelFeeCents) || 0,
-      purchasedOn: typeof body?.purchasedOn === 'string' ? body.purchasedOn : new Date().toISOString().slice(0, 10),
+      priceCents: packagePriceCents(body?.priceCents), travelFeeCents: Number(body?.travelFeeCents) || 0,
+      purchasedOn: typeof body?.purchasedOn === 'string' && body.purchasedOn ? body.purchasedOn : civilDate(new Date(), zone),
       renewalStatus: body?.renewalStatus === 'archived' ? 'archived' : 'active',
       notes: note,
     })

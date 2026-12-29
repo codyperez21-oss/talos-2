@@ -30,11 +30,14 @@ type Desk = {
   cards: { revenueCents: number; travelCents: number; sessions: number; renewals: number }
   revenue: {
     practiceName: string
+    salesCents: number
     paidCents: number
     packageSalesCents: number
+    travelCents: number
+    unknownPriceCount: number
     completedSessions: number
     payments: { id: string; client: string; label: string; paidCents: number; paidOn: string | null }[]
-    packages: { id: string; client: string; sessionType: string; priceCents: number; purchasedOn: string | null }[]
+    packages: { id: string; client: string; sessionType: string; priceCents: number | null; purchasedOn: string | null }[]
   }
   replete: { name: string; commissionCents: number; monthCommissionCents: number } | null
   travel: {
@@ -86,7 +89,7 @@ export function Today({ name }: { name: string }) {
   const rings: CoreRing[] = [
     { id: 'queue', label: 'QUEUE', value: String(data.badge), count: data.badge, detail: data.badge === 1 ? 'item waiting' : 'items waiting' },
     { id: 'schedule', label: 'SCHEDULE', value: String(data.timeline.length), count: data.timeline.length, detail: data.timeline[0] ? `next ${data.timeline[0].time}` : 'clear today' },
-    { id: 'revenue', label: 'REVENUE', value: desk ? money(desk.cards.revenueCents) : '—', detail: 'RVLTN collected this month' },
+    { id: 'revenue', label: 'REVENUE', value: desk ? money(desk.cards.revenueCents) : '—', detail: 'RVLTN sales this month' },
   ]
   return (
     <section className="page today">
@@ -123,7 +126,9 @@ export function Today({ name }: { name: string }) {
           <button type="button" className={`card pane${focus === 'revenue' ? ' front' : ''}`} onClick={() => { setFocus('revenue'); setModal('revenue') }}>
             <p className="kicker">Revenue</p>
             <strong className="metric">{desk ? money(desk.cards.revenueCents) : '—'}</strong>
-            <p>RVLTN payments collected this month.</p>
+            <p>RVLTN sales (this month)</p>
+            <p className="muted">Travel fees (this month) {desk ? money(desk.cards.travelCents) : '—'}</p>
+            {desk?.revenue.unknownPriceCount ? <p className="muted">{unknownPriceNote(desk.revenue.unknownPriceCount)}</p> : null}
           </button>
           <article className="card pane quiet-pane">
             <p className="kicker">Next</p>
@@ -134,8 +139,8 @@ export function Today({ name }: { name: string }) {
       </div>
 
       <div className="stat-row today-kpis">
-        <button type="button" className="card stat" onClick={() => setModal('revenue')}><span className="metric">{desk ? money(desk.cards.revenueCents) : '—'}</span><p>RVLTN revenue</p></button>
-        <button type="button" className="card stat" onClick={() => setModal('travel')}><span className="metric">{desk ? money(desk.cards.travelCents) : '—'}</span><p>Travel fees</p></button>
+        <button type="button" className="card stat" onClick={() => setModal('revenue')}><span className="metric">{desk ? money(desk.cards.revenueCents) : '—'}</span><p>RVLTN sales (this month)</p></button>
+        <button type="button" className="card stat" onClick={() => setModal('travel')}><span className="metric">{desk ? money(desk.cards.travelCents) : '—'}</span><p>Travel fees (this month)</p></button>
         <button type="button" className="card stat" onClick={() => setModal('sessions')}><span className="metric">{desk ? String(desk.cards.sessions) : '—'}</span><p>Upcoming sessions</p></button>
         <button type="button" className="card stat" onClick={() => setModal('renewals')}><span className="metric">{desk ? String(desk.cards.renewals) : '—'}</span><p>Renewals</p></button>
       </div>
@@ -227,11 +232,13 @@ export function Today({ name }: { name: string }) {
           {modal === 'revenue' ? (
             <div>
               <p className="kicker">{desk.revenue.practiceName}</p>
-              <p>Collected {money(desk.revenue.paidCents)} · packages sold {money(desk.revenue.packageSalesCents)} · {desk.revenue.completedSessions} sessions completed this month.</p>
-              <h3>Payments</h3>
-              {desk.revenue.payments.length ? desk.revenue.payments.map((row) => <p key={row.id}>{row.client} · {row.label} · {money(row.paidCents)}{row.paidOn ? ` · ${row.paidOn}` : ''}</p>) : <p className="muted">No payments yet.</p>}
+              <p>RVLTN sales (this month) {money(desk.revenue.salesCents)}.</p>
+              <p>Packages sold {money(desk.revenue.packageSalesCents)} · travel {money(desk.revenue.travelCents)} · collected {money(desk.revenue.paidCents)} · {desk.revenue.completedSessions} sessions completed this month.</p>
+              {desk.revenue.unknownPriceCount ? <p className="muted">{unknownPriceNote(desk.revenue.unknownPriceCount)}</p> : null}
+              <h3>Collected</h3>
+              {desk.revenue.payments.length ? desk.revenue.payments.map((row) => <p key={row.id}>{row.client} · {row.label} · {money(row.paidCents)}{row.paidOn ? ` · ${row.paidOn}` : ''}</p>) : <p className="muted">No payments collected this month.</p>}
               <h3>Packages</h3>
-              {desk.revenue.packages.length ? desk.revenue.packages.map((row) => <p key={row.id}>{row.client} · {row.sessionType} · {money(row.priceCents)}</p>) : <p className="muted">No packages purchased this month.</p>}
+              {desk.revenue.packages.length ? desk.revenue.packages.map((row) => <p key={row.id}>{row.client} · {row.sessionType} · {row.priceCents == null ? 'price unknown' : money(row.priceCents)}</p>) : <p className="muted">No packages purchased this month.</p>}
               {desk.replete ? (
                 <section className="card replete-block">
                   <p className="kicker">{desk.replete.name}</p>
@@ -244,7 +251,7 @@ export function Today({ name }: { name: string }) {
           {modal === 'travel' ? (
             <div>
               <p className="kicker">{desk.practiceName}</p>
-              <p>Travel fees on file {money(desk.travel.totalCents)}.</p>
+              <p>Travel fees (this month) {money(desk.travel.totalCents)}.</p>
               <h3>Packages</h3>
               {desk.travel.packages.length ? desk.travel.packages.map((row) => <p key={row.id}>{row.client} · {row.sessionType} · {money(row.travelFeeCents)}</p>) : <p className="muted">No package travel fees.</p>}
               <h3>Sessions</h3>
@@ -288,9 +295,15 @@ export function Today({ name }: { name: string }) {
   )
 }
 
+function unknownPriceNote(count: number): string {
+  return count === 1
+    ? '1 package this month has an unknown price and is not included in sales.'
+    : `${count} packages this month have an unknown price and are not included in sales.`
+}
+
 function modalTitle(modal: Exclude<Modal, null>): string {
-  if (modal === 'revenue') return 'Revenue'
-  if (modal === 'travel') return 'Travel fees'
+  if (modal === 'revenue') return 'RVLTN sales (this month)'
+  if (modal === 'travel') return 'Travel fees (this month)'
   if (modal === 'sessions') return 'Sessions'
   return 'Renewals'
 }

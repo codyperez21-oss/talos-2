@@ -1,7 +1,125 @@
 import { and, eq } from 'drizzle-orm'
 import { DateTime } from 'luxon'
 import type { Db } from '../db.ts'
-import { businesses, clinics, revenueShareGroups, revenueSnapshots, tenants } from '../schema.ts'
+import { businesses, clinics, packages, payments, practiceSessions, revenueShareGroups, revenueSnapshots, tenants } from '../schema.ts'
+
+export const DEFAULT_TENANT_ZONE = 'America/New_York'
+
+export type PracticeMonthPackage = {
+  id: string
+  clientId: string
+  sessionType: string
+  priceCents: number | null
+  travelFeeCents: number
+  purchasedOn: string | null
+}
+
+export type PracticeMonthSession = {
+  id: string
+  clientId: string
+  startsAt: Date
+  status: string
+  travelFeeCents: number
+}
+
+export type PracticeMonthPayment = {
+  id: string
+  clientId: string
+  label: string
+  paidCents: number
+  paidOn: string | null
+}
+
+export type PracticeMonthSales = {
+  month: string
+  zone: string
+  packageSalesCents: number
+  packageTravelCents: number
+  sessionTravelCents: number
+  travelCents: number
+  salesCents: number
+  collectedCents: number
+  unknownPriceCount: number
+  packages: PracticeMonthPackage[]
+  travelPackages: PracticeMonthPackage[]
+  travelSessions: PracticeMonthSession[]
+  payments: PracticeMonthPayment[]
+}
+
+export function tenantMonth(now: Date, zone: string): string {
+  return DateTime.fromJSDate(now, { zone: zone || DEFAULT_TENANT_ZONE }).toFormat('yyyy-MM')
+}
+
+export function civilMonth(value: string | null | undefined): string | null {
+  if (!value) return null
+  const match = /^(\d{4}-\d{2})/.exec(value)
+  return match?.[1] ?? null
+}
+
+export function instantMonth(at: Date, zone: string): string {
+  return DateTime.fromJSDate(at, { zone: zone || DEFAULT_TENANT_ZONE }).toFormat('yyyy-MM')
+}
+
+function sessionCanceled(status: string): boolean {
+  return status === 'canceled' || status === 'cancelled'
+}
+
+export function summarizePracticeMonth(input: {
+  now: Date
+  zone: string
+  packages: PracticeMonthPackage[]
+  sessions: PracticeMonthSession[]
+  payments: PracticeMonthPayment[]
+}): PracticeMonthSales {
+  const zone = input.zone || DEFAULT_TENANT_ZONE
+  const month = tenantMonth(input.now, zone)
+  const monthPackages = input.packages.filter((row) => civilMonth(row.purchasedOn) === month)
+  const unknownPriceCount = monthPackages.filter((row) => row.priceCents == null).length
+  const packageSalesCents = monthPackages.reduce((sum, row) => sum + (row.priceCents ?? 0), 0)
+  const packageTravelCents = monthPackages.reduce((sum, row) => sum + row.travelFeeCents, 0)
+  const monthSessions = input.sessions.filter((row) => !sessionCanceled(row.status) && instantMonth(row.startsAt, zone) === month)
+  const sessionTravelCents = monthSessions.reduce((sum, row) => sum + row.travelFeeCents, 0)
+  const travelCents = packageTravelCents + sessionTravelCents
+  const monthPayments = input.payments.filter((row) => civilMonth(row.paidOn) === month)
+  return {
+    month,
+    zone,
+    packageSalesCents,
+    packageTravelCents,
+    sessionTravelCents,
+    travelCents,
+    salesCents: packageSalesCents + travelCents,
+    collectedCents: monthPayments.reduce((sum, row) => sum + row.paidCents, 0),
+    unknownPriceCount,
+    packages: monthPackages,
+    travelPackages: monthPackages.filter((row) => row.travelFeeCents > 0),
+    travelSessions: monthSessions.filter((row) => row.travelFeeCents > 0),
+    payments: monthPayments,
+  }
+}
+
+export async function practiceBusiness(db: Db, tenantId: string) {
+  return (await db.select().from(businesses).where(and(eq(businesses.tenantId, tenantId), eq(businesses.kind, 'practice'))))[0] ?? null
+}
+
+export async function practiceMonthSales(db: Db, tenantId: string, now = new Date()): Promise<PracticeMonthSales & { practiceId: string | null; practiceName: string | null }> {
+  const tenant = (await db.select().from(tenants).where(eq(tenants.id, tenantId)))[0]
+  const zone = tenant?.timezone || DEFAULT_TENANT_ZONE
+  const practice = await practiceBusiness(db, tenantId)
+  if (!practice) {
+    return { practiceId: null, practiceName: null, ...summarizePracticeMonth({ now, zone, packages: [], sessions: [], payments: [] }) }
+  }
+  const [packs, sessions, payRows] = await Promise.all([
+    db.select().from(packages).where(and(eq(packages.tenantId, tenantId), eq(packages.businessId, practice.id))),
+    db.select().from(practiceSessions).where(and(eq(practiceSessions.tenantId, tenantId), eq(practiceSessions.businessId, practice.id))),
+    db.select().from(payments).where(and(eq(payments.tenantId, tenantId), eq(payments.businessId, practice.id))),
+  ])
+  return {
+    practiceId: practice.id,
+    practiceName: practice.name,
+    ...summarizePracticeMonth({ now, zone, packages: packs, sessions, payments: payRows }),
+  }
+}
 
 export type ShareClinic = {
   clinicId: string
