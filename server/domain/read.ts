@@ -11,7 +11,8 @@ import {
 import { loadQueue } from './queue.ts'
 import { clinicBook } from './clinic-orders.ts'
 import { channelStory, numericMetrics, socialStory } from './numbers-story.ts'
-import { practiceMonthSales, revenueBoard } from './revenue.ts'
+import { practiceRevenue } from './practice-revenue.ts'
+import { revenueBoard } from './revenue.ts'
 import { secretIsSet } from './records.ts'
 
 export async function todayPayload(db: Db, userId: string, tenantId: string, now = new Date()) {
@@ -142,9 +143,9 @@ export async function numbersPayload(db: Db, tenantId: string, now = new Date(),
     const metrics: { label: string; value: number; unit?: string; prev?: number; points?: { date: string; value: number }[] }[] = []
     if (biz.kind === 'practice') {
       const clientRows = await db.select().from(clients).where(eq(clients.businessId, biz.id))
-      const sales = await practiceMonthSales(db, tenantId, now)
+      const sales = await practiceRevenue(db, tenantId, now, 'this')
       metrics.push({ label: 'Active clients', value: clientRows.filter((row) => row.status === 'active').length })
-      metrics.push({ label: 'Revenue this month', value: Math.round(sales.salesCents / 100), unit: 'usd' })
+      metrics.push({ label: 'Revenue this month', value: Math.round((sales.rvltn?.salesCents ?? 0) / 100), unit: 'usd' })
     }
     if (biz.kind === 'outreach') {
       const leadRows = await db.select().from(leads).where(eq(leads.businessId, biz.id))

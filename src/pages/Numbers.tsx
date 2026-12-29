@@ -51,10 +51,11 @@ type RevenuePayload = {
     packageSalesCents: number
     travelCents: number
     collectedCents: number
+    unknownPriceCount: number
     packageCount: number
     completedSessions: number
     trend: { period: string; value: number }[]
-    packages: { id: string; clientId: string; client: string; sessionType: string; priceCents: number; travelFeeCents: number; purchasedOn: string | null }[]
+    packages: { id: string; clientId: string; client: string; sessionType: string; priceCents: number | null; travelFeeCents: number; purchasedOn: string | null }[]
     payments: { id: string; client: string; label: string; paidCents: number; paidOn: string | null; method: string | null }[]
     travel: { id: string; client: string; travelFeeCents: number; on: string | null; kind: 'package' | 'session' }[]
     byClient: { clientId: string; name: string; salesCents: number; packages: number }[]
@@ -113,6 +114,7 @@ export function Numbers() {
           <p className="kicker">Practice</p>
           <h3>{revenue.rvltn.name}</h3>
           <p className="muted">Sales count priced packages purchased in the period, plus travel fees. RVLTN totals are never mixed with Replete RX.</p>
+          {revenue.rvltn.unknownPriceCount ? <p className="muted">{revenue.rvltn.unknownPriceCount === 1 ? '1 package in this period has an unknown price and is not included in sales.' : `${revenue.rvltn.unknownPriceCount} packages in this period have an unknown price and are not included in sales.`}</p> : null}
           <div className="stat-row">
             <Stat label="Sales" value={money(revenue.rvltn.salesCents)} />
             <Stat label="Packages" value={money(revenue.rvltn.packageSalesCents)} />
@@ -149,7 +151,7 @@ export function Numbers() {
                     <td>{dayLabel(row.purchasedOn)}</td>
                     <td><Link to={`/clients/${row.clientId}`}>{row.client}</Link></td>
                     <td>{row.sessionType}</td>
-                    <td className="num">{money(row.priceCents)}</td>
+                    <td className="num">{row.priceCents == null ? 'unknown' : money(row.priceCents)}</td>
                     <td className="num">{row.travelFeeCents ? money(row.travelFeeCents) : '—'}</td>
                   </tr>
                 )) : <tr><td colSpan={5} className="muted">No packages purchased in this period.</td></tr>}

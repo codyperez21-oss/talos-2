@@ -4,7 +4,8 @@ import { eq } from 'drizzle-orm'
 import { ingest } from '../server/domain/ingest'
 import { dollarsToCents } from '../server/domain/ingest-revenue'
 import { clinicBoard, numbersPayload } from '../server/domain/read'
-import { practiceMonthSales, splitCommission, summarizePracticeMonth } from '../server/domain/revenue'
+import { practiceRevenue, summarizeRvltnSales } from '../server/domain/practice-revenue'
+import { splitCommission } from '../server/domain/revenue'
 import { todayDesk } from '../server/domain/today-desk'
 import { migrate, openMemory } from '../server/db'
 import { revenueMigrationSql } from '../server/migrationRevenue'
@@ -135,63 +136,64 @@ describe('revenue share', () => {
 const DECEMBER = new Date('2026-12-15T15:00:00.000Z')
 const ZONE = 'America/New_York'
 
+function monthSales(now: Date, packages: Parameters<typeof summarizeRvltnSales>[0]['packages'], sessions: Parameters<typeof summarizeRvltnSales>[0]['sessions'], payments: Parameters<typeof summarizeRvltnSales>[0]['payments'] = []) {
+  const local = new Intl.DateTimeFormat('en-CA', { timeZone: ZONE, year: 'numeric', month: '2-digit' }).format(now)
+  const current = local.slice(0, 7)
+  return { current, ...summarizeRvltnSales({ period: 'this', current, previous: '', year: current.slice(0, 4), zone: ZONE, packages, sessions, payments }) }
+}
+
 describe('RVLTN monthly sales', () => {
   it('uses America/New_York month boundaries instead of UTC', () => {
-    const novemberEvening = summarizePracticeMonth({
-      now: new Date('2026-12-01T04:30:00.000Z'),
-      zone: ZONE,
-      packages: [
+    const novemberEvening = monthSales(
+      new Date('2026-12-01T04:30:00.000Z'),
+      [
         { id: 'nov', clientId: 'c', sessionType: 'recovery', priceCents: 10000, travelFeeCents: 0, purchasedOn: '2026-11-30' },
         { id: 'dec', clientId: 'c', sessionType: 'recovery', priceCents: 20000, travelFeeCents: 0, purchasedOn: '2026-12-01' },
       ],
-      sessions: [
+      [
         { id: 'late-nov', clientId: 'c', startsAt: new Date('2026-12-01T04:30:00.000Z'), status: 'completed', travelFeeCents: 2500 },
         { id: 'dec-midnight', clientId: 'c', startsAt: new Date('2026-12-01T05:00:00.000Z'), status: 'completed', travelFeeCents: 1500 },
       ],
-      payments: [],
-    })
-    expect(novemberEvening.month).toBe('2026-11')
+    )
+    expect(novemberEvening.current).toBe('2026-11')
     expect(novemberEvening.packageSalesCents).toBe(10000)
     expect(novemberEvening.travelCents).toBe(2500)
     expect(novemberEvening.salesCents).toBe(12500)
 
-    const december = summarizePracticeMonth({
-      now: DECEMBER,
-      zone: ZONE,
-      packages: [
+    const december = monthSales(
+      DECEMBER,
+      [
         { id: 'nov', clientId: 'c', sessionType: 'recovery', priceCents: 10000, travelFeeCents: 4000, purchasedOn: '2026-11-30' },
         { id: 'dec', clientId: 'c', sessionType: 'recovery', priceCents: 20000, travelFeeCents: 500, purchasedOn: '2026-12-01' },
       ],
-      sessions: [
+      [
         { id: 'late-nov', clientId: 'c', startsAt: new Date('2026-12-01T04:30:00.000Z'), status: 'completed', travelFeeCents: 2500 },
         { id: 'dec-midnight', clientId: 'c', startsAt: new Date('2026-12-01T05:00:00.000Z'), status: 'completed', travelFeeCents: 1500 },
       ],
-      payments: [],
-    })
-    expect(december.month).toBe('2026-12')
+    )
+    expect(december.current).toBe('2026-12')
     expect(december.packageSalesCents).toBe(20000)
     expect(december.travelCents).toBe(2000)
     expect(december.salesCents).toBe(22000)
   })
 
   it('excludes canceled sessions, keeps $0 prices, and counts unknown prices', () => {
-    const summary = summarizePracticeMonth({
-      now: DECEMBER,
-      zone: ZONE,
-      packages: [
+    const summary = monthSales(
+      DECEMBER,
+      [
         { id: 'paid', clientId: 'c', sessionType: 'training', priceCents: 40000, travelFeeCents: 0, purchasedOn: '2026-12-08' },
         { id: 'free', clientId: 'c', sessionType: 'recovery', priceCents: 0, travelFeeCents: 0, purchasedOn: '2026-12-09' },
         { id: 'unknown', clientId: 'c', sessionType: 'recovery', priceCents: null, travelFeeCents: 0, purchasedOn: '2026-12-10' },
       ],
-      sessions: [
+      [
         { id: 'kept', clientId: 'c', startsAt: new Date('2026-12-12T16:00:00.000Z'), status: 'completed', travelFeeCents: 1800 },
         { id: 'canceled', clientId: 'c', startsAt: new Date('2026-12-13T16:00:00.000Z'), status: 'canceled', travelFeeCents: 9000 },
         { id: 'cancelled', clientId: 'c', startsAt: new Date('2026-12-14T16:00:00.000Z'), status: 'cancelled', travelFeeCents: 7000 },
       ],
-      payments: [
+      [
         { id: 'pay', clientId: 'c', label: 'Package', paidCents: 40000, paidOn: '2026-12-08' },
       ],
-    })
+    )
     expect(summary.packageSalesCents).toBe(40000)
     expect(summary.unknownPriceCount).toBe(1)
     expect(summary.packages.find((row) => row.id === 'free')?.priceCents).toBe(0)
@@ -237,16 +239,16 @@ describe('RVLTN monthly sales', () => {
         id: id(), tenantId: world.tenantId, businessId: world.outreachId, clientId: world.clientId,
         label: 'Replete RX commission', amountCents: 9900, paidCents: 9900, paidOn: '2026-12-10',
       })
-      const sales = await practiceMonthSales(world.db, world.tenantId, DECEMBER)
-      expect(sales.month).toBe('2026-12')
-      expect(sales.packageSalesCents).toBe(112500)
-      expect(sales.travelCents).toBe(0)
-      expect(sales.salesCents).toBe(112500)
-      expect(sales.collectedCents).toBe(0)
-      expect(sales.unknownPriceCount).toBe(0)
+      const board = await practiceRevenue(world.db, world.tenantId, DECEMBER, 'this')
+      expect(board.currentPeriod).toBe('2026-12')
+      expect(board.rvltn?.packageSalesCents).toBe(112500)
+      expect(board.rvltn?.travelCents).toBe(0)
+      expect(board.rvltn?.salesCents).toBe(112500)
+      expect(board.rvltn?.collectedCents).toBe(0)
+      expect(board.rvltn?.unknownPriceCount).toBe(0)
 
       const desk = await todayDesk(world.db, world.tenantId, DECEMBER)
-      expect(desk.cards.revenueCents).toBe(112500)
+      expect(desk.cards.revenueCents).toBe(board.rvltn?.salesCents)
       expect(desk.cards.travelCents).toBe(0)
       expect(desk.revenue.salesCents).toBe(112500)
       expect(desk.revenue.packageSalesCents).toBe(112500)
@@ -289,9 +291,9 @@ describe('RVLTN monthly sales', () => {
       expect(rows.find((row) => row.purchasedOn === '2026-12-04')?.priceCents).toBe(0)
       expect(rows.find((row) => row.purchasedOn === '2026-12-06')?.priceCents).toBeNull()
       expect(rows.find((row) => row.purchasedOn === '2026-12-07')?.priceCents).toBeNull()
-      const sales = await practiceMonthSales(world.db, world.tenantId, DECEMBER)
-      expect(sales.packageSalesCents).toBe(0)
-      expect(sales.unknownPriceCount).toBe(2)
+      const sales = await practiceRevenue(world.db, world.tenantId, DECEMBER, 'this')
+      expect(sales.rvltn?.packageSalesCents).toBe(0)
+      expect(sales.rvltn?.unknownPriceCount).toBe(2)
     } finally {
       delete process.env.DEV_LOGIN
       await world.close()
