@@ -2,11 +2,12 @@ import { FormEvent, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, money } from '../lib/api'
 import { prettyPhone } from '../lib/present'
+import { remainingLabel, sessionBalance } from '../lib/sessions'
 import { Mark } from '../components/Mark'
 import { Drawer } from '../components/Drawer'
 import { DocumentList } from '../components/DocumentList'
 
-type ClientRow = { id: string; name: string; status: string; clientType: string; billingMode: string; phone: string | null; package: { left: number; purchased: number } | null; lastSession: string | null; owedCents: number }
+type ClientRow = { id: string; name: string; status: string; clientType: string; billingMode: string; phone: string | null; package: { left: number; purchased: number; used?: number } | null; lastSession: string | null; owedCents: number }
 type Payload = { business: { name: string; glyph: string; hue?: number; rates: { initial_cents?: number; session_cents?: number } }; clients: ClientRow[] }
 
 function byName(a: ClientRow, b: ClientRow): number {
@@ -15,12 +16,13 @@ function byName(a: ClientRow, b: ClientRow): number {
 
 function Person({ row }: { row: ClientRow }) {
   const perSession = row.billingMode === 'per_session'
-  const renew = !perSession && !!row.package && row.package.left <= 1
-  const ratio = row.package && row.package.purchased > 0 ? Math.max(0, Math.min(1, row.package.left / row.package.purchased)) : 0
+  const balance = row.package ? sessionBalance(row.package.purchased, row.package.used ?? (row.package.purchased - row.package.left)) : null
+  const renew = !perSession && !!balance && balance.remaining <= 1
+  const ratio = balance && balance.purchased > 0 ? Math.max(0, Math.min(1, Math.min(balance.used, balance.purchased) / balance.purchased)) : 0
   const billing = perSession
     ? 'Per session'
-    : row.package
-      ? `${row.package.left} of ${row.package.purchased} sessions left`
+    : row.package && balance
+      ? remainingLabel(row.package.purchased, row.package.used ?? (row.package.purchased - row.package.left))
       : 'Package · none on file'
   return (
     <Link to={`/clients/${row.id}`} className="card person">

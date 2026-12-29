@@ -1,11 +1,12 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, money, when } from '../lib/api'
-import { prettyPhone } from '../lib/present'
+import { dayLabel, prettyPhone } from '../lib/present'
+import { leftCount, packageStatus, progressPct, remainingLabel, sessionBalance } from '../lib/sessions'
 import { Drawer } from '../components/Drawer'
 import { DocumentList } from '../components/DocumentList'
 
-type Pack = { id: string; sessionType: string; sessionsPurchased: number; sessionsUsed: number; left: number; priceCents: number | null; renewalStatus: string; notes: string | null; purchasedOn: string | null }
+type Pack = { id: string; sessionType: string; sessionsPurchased: number; sessionsUsed: number; left: number; priceCents: number | null; travelFeeCents?: number; renewalStatus: string; notes: string | null; purchasedOn: string | null }
 type Session = { id: string; startsAt: string; sessionType: string; status: string; location: string | null; nonclinicalNote: string | null; packageId: string | null; travelFeeCents: number }
 type Payment = { id: string; label: string; amountCents: number; paidCents: number; owedCents: number; method: string | null; paidOn: string | null; note: string | null }
 type Detail = {
@@ -23,6 +24,8 @@ function labelStatus(status: string): string {
   if (status === 'no_show') return 'No-show'
   if (status === 'canceled' || status === 'cancelled') return 'Canceled'
   if (status === 'confirmed') return 'Confirmed'
+  if (status === 'completed') return 'Completed'
+  if (status === 'scheduled') return 'Scheduled'
   return status
 }
 
@@ -32,12 +35,28 @@ function dollars(value: FormDataEntryValue | null): number {
   return Math.round(amount * 100)
 }
 
+function chipDate(iso: string): string {
+  return new Intl.DateTimeFormat('en-US', { month: '2-digit', day: '2-digit', year: '2-digit' }).format(new Date(iso))
+}
+
+function sessionsForPackage(pack: Pack, sessions: Session[], activeId: string | undefined): Session[] {
+  const linked = sessions.filter((row) => row.packageId === pack.id)
+  if (linked.length) return linked
+  if (pack.id === activeId) return sessions.filter((row) => !row.packageId)
+  return []
+}
+
+function lastCompleted(sessions: Session[]): Session | undefined {
+  return sessions.filter((row) => row.status === 'completed').sort((a, b) => b.startsAt.localeCompare(a.startsAt))[0]
+}
+
 export function ClientPage() {
   const { id } = useParams()
   const [data, setData] = useState<Detail | null>(null)
   const [note, setNote] = useState('')
   const [notesOpen, setNotesOpen] = useState(false)
   const [archivedOpen, setArchivedOpen] = useState(false)
+  const [openArchive, setOpenArchive] = useState<string | null>(null)
   const [filter, setFilter] = useState('all')
   const [drawer, setDrawer] = useState<DrawerName>(null)
   const [message, setMessage] = useState('')
@@ -56,13 +75,15 @@ export function ClientPage() {
   const missed = data.sessions.filter((item) => item.status === 'canceled' || item.status === 'cancelled' || item.status === 'no_show')
   const visible = data.sessions.filter((item) => filter === 'all' || item.status === filter || (filter === 'canceled' && item.status === 'cancelled'))
   const perSession = data.client.billingMode === 'per_session'
+  const primary = active[0]
+  const primaryBalance = primary ? sessionBalance(primary.sessionsPurchased, primary.sessionsUsed) : null
   async function save(path: string, body: Record<string, unknown>, next?: DrawerName) {
     await api(path, { method: path.includes('/notes') || path.endsWith('/draft') || path === '/api/ui/packages' || path === '/api/ui/sessions' || path === '/api/ui/payments' ? 'POST' : 'PATCH', body: JSON.stringify(body) })
     setDrawer(next ?? null)
     load()
   }
   return (
-    <section className="page">
+    <section className="page client-page">
       <p className="kicker">{data.client.clientType} · {data.client.status}</p>
       <h2 className="display">{data.client.name}</h2>
       <p className="who-line">
@@ -80,6 +101,89 @@ export function ClientPage() {
         <button type="button" className="solid" onClick={() => setDrawer('draft')}>Draft a text</button>
       </div>
       {message ? <p className="muted">{message}</p> : null}
+
+      {perSession ? (
+        <article className="card package-card">
+          <div className="session-pills">
+            <div className="session-pill used"><span className="pill-num">{data.sessions.filter((row) => row.status === 'completed').length}</span><span className="pill-label">Sessions</span></div>
+          </div>
+          <p className="kicker">Single sessions</p>
+          <DateChips sessions={data.sessions.filter((row) => row.status === 'completed')} empty="No sessions logged yet" />
+        </article>
+      ) : primary && primaryBalance ? (
+        <article className="card package-card">
+          <div className="session-pills" aria-label="Package sessions">
+            <div className="session-pill"><span className="pill-num">{primaryBalance.purchased}</span><span className="pill-label">Purchased</span></div>
+            <div className="pill-divider" />
+            <div className="session-pill used"><span className="pill-num">{primaryBalance.used}</span><span className="pill-label">Used</span></div>
+            <div className="pill-divider" />
+            <div className={`session-pill remaining${primaryBalance.remaining <= 1 ? ' low' : ''}${primaryBalance.over ? ' over' : ''}`}>
+              <span className="pill-num">{primaryBalance.remaining}</span>
+              <span className="pill-label">Left</span>
+            </div>
+          </div>
+          {primaryBalance.over > 0 ? <p className="overage">{remainingLabel(primary.sessionsPurchased, primary.sessionsUsed)}</p> : null}
+          <p className="kicker">{primary.purchasedOn ? `Active package · ${primaryBalance.used} of ${primaryBalance.purchased} sessions used` : 'Awaiting new package'}</p>
+          <DateChips sessions={sessionsForPackage(primary, data.sessions, primary.id).filter((row) => row.status === 'completed')} empty="No sessions logged yet" />
+          {primary.purchasedOn ? (
+            <div className="progress-wrap">
+              <div className="meter" aria-hidden="true"><span style={{ width: `${progressPct(primary.sessionsPurchased, primary.sessionsUsed)}%` }} /></div>
+              <div className="progress-label"><span>Progress</span><span>{progressPct(primary.sessionsPurchased, primary.sessionsUsed)}%</span></div>
+            </div>
+          ) : null}
+          <div className="package-row">
+            <div className="pkg-item"><div className="pkg-val">{dayLabel(primary.purchasedOn)}</div><div className="pkg-key">Package date</div></div>
+            <div className="pkg-item"><div className="pkg-val">{lastCompleted(sessionsForPackage(primary, data.sessions, primary.id)) ? chipDate(lastCompleted(sessionsForPackage(primary, data.sessions, primary.id))!.startsAt) : '—'}</div><div className="pkg-key">Last session</div></div>
+            <div className="pkg-item"><div className="pkg-val">{packageStatus(primary.sessionsPurchased, primary.sessionsUsed, !primary.purchasedOn)}</div><div className="pkg-key">Status</div></div>
+            {primary.priceCents != null ? <div className="pkg-item"><div className="pkg-val">{money(primary.priceCents)}</div><div className="pkg-key">Price</div></div> : null}
+            {primary.travelFeeCents ? <div className="pkg-item"><div className="pkg-val">{money(primary.travelFeeCents)}</div><div className="pkg-key">Travel fee</div></div> : null}
+          </div>
+          {primary.notes ? <p className="muted">{primary.notes}</p> : null}
+          <button type="button" className="quiet" onClick={() => save(`/api/ui/packages/${primary.id}`, { renewalStatus: 'archived' })}>Archive</button>
+        </article>
+      ) : (
+        <p className="muted">No active package.</p>
+      )}
+
+      {active.slice(1).map((item) => {
+        const balance = sessionBalance(item.sessionsPurchased, item.sessionsUsed)
+        return (
+          <article className="card package-card" key={item.id}>
+            <div className="session-pills">
+              <div className="session-pill"><span className="pill-num">{balance.purchased}</span><span className="pill-label">Purchased</span></div>
+              <div className="pill-divider" />
+              <div className="session-pill used"><span className="pill-num">{balance.used}</span><span className="pill-label">Used</span></div>
+              <div className="pill-divider" />
+              <div className={`session-pill remaining${balance.over ? ' over' : ''}`}><span className="pill-num">{balance.remaining}</span><span className="pill-label">Left</span></div>
+            </div>
+            {balance.over > 0 ? <p className="overage">{remainingLabel(item.sessionsPurchased, item.sessionsUsed)}</p> : null}
+            <p className="muted">{item.sessionType} · {dayLabel(item.purchasedOn)}</p>
+            <button type="button" className="quiet" onClick={() => save(`/api/ui/packages/${item.id}`, { renewalStatus: 'archived' })}>Archive</button>
+          </article>
+        )
+      })}
+
+      <button type="button" className="quiet" aria-expanded={archivedOpen} onClick={() => setArchivedOpen((open) => !open)}>Completed packages ({archived.length})</button>
+      {archivedOpen ? archived.map((item, index) => {
+        const rows = sessionsForPackage(item, data.sessions, undefined)
+        const dates = rows.filter((row) => row.status === 'completed')
+        const first = dates[dates.length - 1]
+        const last = dates[0]
+        return (
+          <article className="archive-pkg" key={item.id}>
+            <button type="button" className="archive-header" onClick={() => setOpenArchive((current) => current === item.id ? null : item.id)}>
+              <span>
+                <strong>Package {archived.length - index}</strong>
+                <span className="muted"> · {first ? chipDate(first.startsAt) : dayLabel(item.purchasedOn)} – {last ? chipDate(last.startsAt) : '—'}</span>
+                <p className="muted">{dates.length} sessions · {item.sessionsPurchased} purchased{item.notes ? ` · ${item.notes}` : ''}</p>
+              </span>
+              <span aria-hidden="true">{openArchive === item.id ? '▴' : '▾'}</span>
+            </button>
+            {openArchive === item.id ? <DateChips sessions={dates} empty="No sessions on this package" /> : null}
+          </article>
+        )
+      }) : null}
+
       <div className="meander" />
       <div className="split">
         <div>
@@ -98,18 +202,6 @@ export function ClientPage() {
           <DocumentList bucket="client-evaluations" ownerId={data.client.id} category="evaluation" title="Evaluations" />
         </div>
         <div>
-          <h3>Packages</h3>
-          {active.length ? active.map((item) => (
-            <article className="card" key={item.id}>
-              <p>{item.sessionType}: {item.sessionsUsed}/{item.sessionsPurchased} · {item.left} left{item.priceCents != null ? ` · ${money(item.priceCents)}` : ''}</p>
-              {item.notes ? <p className="muted">{item.notes}</p> : null}
-              <button type="button" className="quiet" onClick={() => save(`/api/ui/packages/${item.id}`, { renewalStatus: 'archived' })}>Archive</button>
-            </article>
-          )) : <p className="muted">No active package.</p>}
-          <button type="button" className="quiet" aria-expanded={archivedOpen} onClick={() => setArchivedOpen((open) => !open)}>Archived packages ({archived.length})</button>
-          {archivedOpen ? archived.map((item) => (
-            <p key={item.id}>{item.purchasedOn ?? 'Undated'} · {item.sessionType} · {item.sessionsUsed}/{item.sessionsPurchased}{item.notes ? ` · ${item.notes}` : ''}</p>
-          )) : null}
           <h3>Sessions</h3>
           <label>Show
             <select className="field" value={filter} onChange={(event) => setFilter(event.target.value)}>
@@ -121,13 +213,26 @@ export function ClientPage() {
               <option value="no_show">No-show</option>
             </select>
           </label>
-          {visible.map((item) => <p key={item.id}>{when(item.startsAt)} · {item.sessionType} · {labelStatus(item.status)}{item.location ? ` · ${item.location}` : ''}{item.travelFeeCents ? ` · travel ${money(item.travelFeeCents)}` : ''}{item.nonclinicalNote ? ` · ${item.nonclinicalNote}` : ''}</p>)}
+          <div className="session-list">
+            {visible.map((item) => (
+              <article className="session-row" key={item.id}>
+                <div>
+                  <strong>{when(item.startsAt)}</strong>
+                  <p className="muted">{item.sessionType}{item.location ? ` · ${item.location}` : ''}{item.nonclinicalNote ? ` · ${item.nonclinicalNote}` : ''}</p>
+                </div>
+                <div className="session-row-meta">
+                  <span className={`chip ${item.status === 'completed' ? 'active' : item.status === 'canceled' || item.status === 'cancelled' || item.status === 'no_show' ? 'inactive' : 'hold'}`}>{labelStatus(item.status)}</span>
+                  {item.travelFeeCents ? <span className="muted">Travel {money(item.travelFeeCents)}</span> : null}
+                </div>
+              </article>
+            ))}
+          </div>
           {visible.length === 0 ? <p className="muted">No sessions in this view.</p> : null}
           <h3>Cancellations / no-shows</h3>
           {missed.length ? missed.map((item) => <p key={item.id}>{when(item.startsAt)} · {labelStatus(item.status)}{item.nonclinicalNote ? ` · ${item.nonclinicalNote}` : ''}</p>) : <p className="muted">None on file.</p>}
           <h3>Payments</h3>
           {data.payments.length ? data.payments.map((item) => (
-            <p key={item.id}>{item.paidOn ?? 'Undated'} · {item.method ?? item.label} · {money(item.paidCents)}{item.owedCents > 0 ? ` · ${money(item.owedCents)} open` : ''}{item.note ? ` · ${item.note}` : ''}</p>
+            <p key={item.id}>{dayLabel(item.paidOn)} · {item.method ?? item.label} · {money(item.paidCents)}{item.owedCents > 0 ? ` · ${money(item.owedCents)} open` : ''}{item.note ? ` · ${item.note}` : ''}</p>
           )) : <p className="muted">No payments yet.</p>}
         </div>
       </div>
@@ -194,7 +299,7 @@ export function ClientPage() {
             <label>Status<select className="field" name="status" defaultValue="completed"><option value="completed">Completed</option><option value="scheduled">Scheduled</option><option value="confirmed">Confirmed</option><option value="canceled">Canceled</option><option value="no_show">No-show</option></select></label>
             <label>Location<input className="field" name="location" defaultValue={data.client.address ?? ''} /></label>
             <label>Travel fee $<input className="field" name="travel" type="number" min="0" step="1" /></label>
-            <label>Package<select className="field" name="packageId" defaultValue=""><option value="">None</option>{active.map((item) => <option key={item.id} value={item.id}>{item.sessionType} · {item.left} left</option>)}</select></label>
+            <label>Package<select className="field" name="packageId" defaultValue=""><option value="">None</option>{active.map((item) => <option key={item.id} value={item.id}>{item.sessionType} · {leftCount(item.sessionsPurchased, item.sessionsUsed)} left</option>)}</select></label>
             {perSession ? <label>Per-session rate $<input className="field" name="rate" type="number" min="0" step="1" defaultValue={(data.rates.session_cents ?? 0) / 100} /></label> : null}
             <label>Notes<textarea className="field" name="note" /></label>
             <button className="solid" type="submit">Save session</button>
@@ -241,5 +346,19 @@ export function ClientPage() {
         </Drawer>
       ) : null}
     </section>
+  )
+}
+
+function DateChips({ sessions, empty }: { sessions: Session[]; empty: string }) {
+  if (!sessions.length) return <p className="muted">{empty}</p>
+  return (
+    <div className="dates-grid">
+      {sessions.slice().sort((a, b) => a.startsAt.localeCompare(b.startsAt)).map((row) => (
+        <span className="date-chip" key={row.id} title={[labelStatus(row.status), row.travelFeeCents ? `Travel ${money(row.travelFeeCents)}` : null].filter(Boolean).join(' · ')}>
+          {chipDate(row.startsAt)}
+          {row.travelFeeCents ? <small> · travel {money(row.travelFeeCents)}</small> : null}
+        </span>
+      ))}
+    </div>
   )
 }

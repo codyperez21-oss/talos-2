@@ -14,6 +14,7 @@ import { queueRenewalDraft, setDeskState, todayDesk } from '../domain/today-desk
 import { actOnLead, leadDetail, redraftDraft, removeDraft } from '../domain/outreach-desk.ts'
 import { importPathCsv } from '../domain/path-import.ts'
 import { botCards, clientDetail, clientList, clinicBoard, nidoPayload, numbersPayload, todayPayload, tradingPayload, watchPayload, weeklyPayload } from '../domain/read.ts'
+import { practiceRevenue } from '../domain/practice-revenue.ts'
 import { outreachBusiness } from '../domain/revenue.ts'
 import { audit, putSecret, secretIsSet } from '../domain/records.ts'
 import { reopenLead } from '../domain/ingest-outreach.ts'
@@ -673,6 +674,12 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const who = await actor(db, c)
     if (isResponse(who)) return who
     return c.json(await numbersPayload(db, who.user.tenantId, new Date(), c.req.query('period')))
+  })
+  app.get('/api/ui/revenue', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    return c.json(await practiceRevenue(db, who.user.tenantId, new Date(), c.req.query('period')))
   })
   app.get('/api/ui/trading', async (c) => {
     const db = await getDb()

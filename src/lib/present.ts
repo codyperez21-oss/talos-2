@@ -21,6 +21,33 @@ export function waited(iso?: string): string {
   return `${Math.floor(hours / 24)}d waiting`
 }
 
+export function etMonth(now = new Date()): { year: string; current: string; previous: string } {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit' }).formatToParts(now)
+  const year = parts.find((part) => part.type === 'year')?.value ?? '2026'
+  const month = parts.find((part) => part.type === 'month')?.value ?? '01'
+  const current = `${year}-${month}`
+  const previousDate = new Date(Number(year), Number(month) - 2, 1)
+  const previous = `${previousDate.getFullYear()}-${String(previousDate.getMonth() + 1).padStart(2, '0')}`
+  return { year, current, previous }
+}
+
+export function dayLabel(value: string | null | undefined): string {
+  if (!value) return 'Undated'
+  const day = value.slice(0, 10)
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  if (!match) return value
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(date)
+}
+
+export function monthLabel(value: string | null | undefined): string {
+  if (!value) return ''
+  const match = /^(\d{4})-(\d{2})$/.exec(value)
+  if (!match) return value
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, 1)
+  return new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' }).format(date)
+}
+
 export function prettyPhone(phone: string | null): string {
   if (!phone) return ''
   const digits = phone.replace(/\D/g, '')

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api, money } from '../lib/api'
-import { formatNum, humanLabel, useCount } from '../lib/present'
+import { dayLabel, formatNum, humanLabel, monthLabel, useCount } from '../lib/present'
 import { Area } from '../components/Area'
 import { Mark } from '../components/Mark'
-import { SharesView, type Shares } from '../components/Shares'
-import { ClinicOverview, type Overview, type PartnerPayouts } from '../components/ClinicMoney'
+import { PartnerPayoutCard, type PartnerPayouts } from '../components/ClinicMoney'
 
 type Metric = { label: string; value: number; unit?: string; prev?: number; points?: { date: string; value: number }[] }
 type ChannelStory = {
@@ -36,52 +36,259 @@ type Card = {
   channel: ChannelStory | null
   social: SocialStory | null
 }
-type Payload = {
+type NumbersPayload = {
   businesses: Card[]
-  shares: Shares | null
-  clinicTotals: { overview: Overview; partnerPayouts: PartnerPayouts } | null
+}
+type Period = 'this' | 'last' | 'ytd'
+type RevenuePayload = {
+  period: Period
+  currentPeriod: string
+  previousPeriod: string
+  year: string
+  rvltn: {
+    name: string
+    salesCents: number
+    packageSalesCents: number
+    travelCents: number
+    collectedCents: number
+    packageCount: number
+    completedSessions: number
+    trend: { period: string; value: number }[]
+    packages: { id: string; clientId: string; client: string; sessionType: string; priceCents: number; travelFeeCents: number; purchasedOn: string | null }[]
+    payments: { id: string; client: string; label: string; paidCents: number; paidOn: string | null; method: string | null }[]
+    travel: { id: string; client: string; travelFeeCents: number; on: string | null; kind: 'package' | 'session' }[]
+    byClient: { clientId: string; name: string; salesCents: number; packages: number }[]
+  } | null
+  replete: {
+    name: string
+    grossCents: number
+    commissionCents: number
+    partnerCents: number
+    mineCents: number
+    paidCents: number
+    pendingCents: number
+    orderCount: number
+    partnerOwedCents: number
+    trend: { period: string; value: number }[]
+    orders: { id: string; clinicId: string | null; clinic: string; orderNumber: string; orderDate: string | null; source: string; commissionStatus: string | null; orderTotalCents: number; earnedCents: number; partnerCents: number; mineCents: number; partnerPercent: number }[]
+    groups: { id: string; name: string; partnerLabel: string; partnerPercent: number; commissionCents: number; partnerCents: number; mineCents: number }[]
+    ungrouped: { commissionCents: number; mineCents: number }
+    partnerPayouts: PartnerPayouts
+  } | null
 }
 
+const PERIODS: { id: Period; label: string }[] = [
+  { id: 'this', label: 'This month' },
+  { id: 'last', label: 'Last month' },
+  { id: 'ytd', label: 'YTD' },
+]
+
 export function Numbers() {
-  const [period, setPeriod] = useState<string | null>(null)
-  const [data, setData] = useState<Payload | null>(null)
-  const load = (next = period) => api<Payload>(`/api/ui/numbers${next ? `?period=${encodeURIComponent(next)}` : ''}`).then(setData)
-  useEffect(() => { load() }, [])
-  if (!data) return <section className="page"><p className="kicker">Numbers</p></section>
+  const [period, setPeriod] = useState<Period>('this')
+  const [numbers, setNumbers] = useState<NumbersPayload | null>(null)
+  const [revenue, setRevenue] = useState<RevenuePayload | null>(null)
+  useEffect(() => { api<NumbersPayload>('/api/ui/numbers').then(setNumbers) }, [])
+  useEffect(() => { api<RevenuePayload>(`/api/ui/revenue?period=${period}`).then(setRevenue) }, [period])
+  if (!numbers || !revenue) return <section className="page"><p className="kicker">Numbers</p></section>
+  const others = numbers.businesses.filter((business) => business.kind !== 'practice' && business.kind !== 'outreach')
+  const practiceCard = numbers.businesses.find((business) => business.kind === 'practice')
+  const outreachCard = numbers.businesses.find((business) => business.kind === 'outreach')
+  const periodLabel = period === 'ytd' ? `${revenue.year} YTD` : period === 'last' ? monthLabel(revenue.previousPeriod) : monthLabel(revenue.currentPeriod)
   return (
-    <section className="page">
+    <section className="page revenue-page">
       <p className="kicker">Pulse</p>
       <h2 className="display">Numbers</h2>
-      <div className="meander" />
-      {data.clinicTotals ? <ClinicOverview overview={data.clinicTotals.overview} /> : null}
-      {data.shares ? <SharesView shares={data.shares} onPeriod={(next) => { setPeriod(next); load(next) }} /> : null}
-      <div className="numbers">
-        {data.businesses.map((business) => (
-          <article className="card" key={business.id}>
-            <div className="queue-top">
-              <Mark glyph={business.glyph} hue={business.hue} />
-              <h3>{business.name}</h3>
-            </div>
-            {business.channel ? <ChannelBlock story={business.channel} /> : null}
-            {business.social ? <SocialBlock story={business.social} /> : null}
-            <div className="stat-row">
-              {statMetrics(business).map((metric) => (
-                <div className="stat" key={metric.label}>
-                  <Count value={metric.value} unit={metric.unit} />
-                  <p>{humanLabel(metric.label)}</p>
-                  <Delta value={metric.value} prev={metric.prev} />
-                </div>
-              ))}
-            </div>
-            {business.metrics.filter((metric) => (metric.points?.length ?? 0) > 1).map((metric) => (
-              <div className="chart-block" key={metric.label}>
-                <p className="kicker">{humanLabel(metric.label)}</p>
-                <Area points={metric.points ?? []} />
-              </div>
-            ))}
-          </article>
+      <div className="period-switch" role="tablist" aria-label="Revenue period">
+        {PERIODS.map((item) => (
+          <button key={item.id} type="button" role="tab" aria-selected={period === item.id} className={period === item.id ? 'solid' : 'quiet'} onClick={() => setPeriod(item.id)}>
+            {item.label}
+          </button>
         ))}
       </div>
+      <p className="muted">Showing {periodLabel}. RVLTN and Replete RX stay in separate sections.</p>
+      <div className="meander" />
+
+      {revenue.rvltn ? (
+        <section className="revenue-section">
+          <p className="kicker">Practice</p>
+          <h3>{revenue.rvltn.name}</h3>
+          <p className="muted">Sales count priced packages purchased in the period, plus travel fees. RVLTN totals are never mixed with Replete RX.</p>
+          <div className="stat-row">
+            <Stat label="Sales" value={money(revenue.rvltn.salesCents)} />
+            <Stat label="Packages" value={money(revenue.rvltn.packageSalesCents)} />
+            <Stat label="Travel fees" value={money(revenue.rvltn.travelCents)} />
+            <Stat label="Collected" value={money(revenue.rvltn.collectedCents)} />
+            <Stat label="Completed sessions" value={String(revenue.rvltn.completedSessions)} />
+            {practiceCard?.metrics.filter((metric) => metric.label === 'Active clients').map((metric) => (
+              <Stat key={metric.label} label="Active clients" value={String(metric.value)} />
+            ))}
+          </div>
+          {revenue.rvltn.trend.length >= 2 ? (
+            <div className="chart-block">
+              <p className="kicker">Monthly sales</p>
+              <Area points={revenue.rvltn.trend.map((point) => ({ date: point.period, value: point.value }))} />
+            </div>
+          ) : null}
+          <div className="table-wrap">
+            <table className="money-table">
+              <thead><tr><th>Client</th><th className="num">Packages</th><th className="num">Sales</th></tr></thead>
+              <tbody>
+                {revenue.rvltn.byClient.length ? revenue.rvltn.byClient.map((row) => (
+                  <tr key={row.clientId}><td><Link to={`/clients/${row.clientId}`}>{row.name}</Link></td><td className="num">{row.packages}</td><td className="num">{money(row.salesCents)}</td></tr>
+                )) : <tr><td colSpan={3} className="muted">No priced packages in this period.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <h4>Package purchases</h4>
+          <div className="table-wrap">
+            <table className="money-table">
+              <thead><tr><th>Date</th><th>Client</th><th>Type</th><th className="num">Price</th><th className="num">Travel</th></tr></thead>
+              <tbody>
+                {revenue.rvltn.packages.length ? revenue.rvltn.packages.map((row) => (
+                  <tr key={row.id}>
+                    <td>{dayLabel(row.purchasedOn)}</td>
+                    <td><Link to={`/clients/${row.clientId}`}>{row.client}</Link></td>
+                    <td>{row.sessionType}</td>
+                    <td className="num">{money(row.priceCents)}</td>
+                    <td className="num">{row.travelFeeCents ? money(row.travelFeeCents) : '—'}</td>
+                  </tr>
+                )) : <tr><td colSpan={5} className="muted">No packages purchased in this period.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <h4>Payments collected</h4>
+          <div className="table-wrap">
+            <table className="money-table">
+              <thead><tr><th>Date</th><th>Client</th><th>Label</th><th className="num">Paid</th></tr></thead>
+              <tbody>
+                {revenue.rvltn.payments.length ? revenue.rvltn.payments.map((row) => (
+                  <tr key={row.id}><td>{dayLabel(row.paidOn)}</td><td>{row.client}</td><td>{row.method ?? row.label}</td><td className="num">{money(row.paidCents)}</td></tr>
+                )) : <tr><td colSpan={4} className="muted">No payments in this period.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {revenue.rvltn.travel.length ? (
+            <>
+              <h4>Travel fees</h4>
+              <div className="table-wrap">
+                <table className="money-table">
+                  <thead><tr><th>Date</th><th>Client</th><th>Kind</th><th className="num">Fee</th></tr></thead>
+                  <tbody>
+                    {revenue.rvltn.travel.map((row) => (
+                      <tr key={row.id}><td>{dayLabel(row.on)}</td><td>{row.client}</td><td>{row.kind}</td><td className="num">{money(row.travelFeeCents)}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : null}
+        </section>
+      ) : null}
+
+      {revenue.replete ? (
+        <section className="revenue-section">
+          <p className="kicker">Outreach</p>
+          <h3>{revenue.replete.name}</h3>
+          <p className="muted">Commission from clinic orders in the selected period. These figures stay separate from RVLTN.</p>
+          <div className="stat-row">
+            <Stat label="Commission" value={money(revenue.replete.commissionCents)} />
+            <Stat label="Gross sales" value={money(revenue.replete.grossCents)} />
+            <Stat label="Partner share" value={money(revenue.replete.partnerCents)} />
+            <Stat label="Your net" value={money(revenue.replete.mineCents)} />
+            <Stat label="Orders" value={String(revenue.replete.orderCount)} />
+            <Stat label="Partner owed" value={money(revenue.replete.partnerOwedCents)} />
+            {outreachCard?.metrics.filter((metric) => metric.label === 'Leads' || metric.label === 'Relationship clinics').map((metric) => (
+              <Stat key={metric.label} label={metric.label} value={String(metric.value)} />
+            ))}
+          </div>
+          <p className="muted">Paid {money(revenue.replete.paidCents)} · pending {money(revenue.replete.pendingCents)}</p>
+          {revenue.replete.trend.length >= 2 ? (
+            <div className="chart-block">
+              <p className="kicker">Monthly commission</p>
+              <Area points={revenue.replete.trend.map((point) => ({ date: point.period, value: point.value }))} />
+            </div>
+          ) : null}
+          <div className="share-grid">
+            {revenue.replete.groups.map((group) => (
+              <article key={group.id}>
+                <h4>{group.name}</h4>
+                <p>{group.partnerLabel} · {group.partnerPercent}%</p>
+                <p>Commission {money(group.commissionCents)}</p>
+                <p>Mine {money(group.mineCents)} · partner {money(group.partnerCents)}</p>
+              </article>
+            ))}
+            <article>
+              <h4>Ungrouped</h4>
+              <p>No partner on these clinics.</p>
+              <p>Commission {money(revenue.replete.ungrouped.commissionCents)}</p>
+              <p>Mine {money(revenue.replete.ungrouped.mineCents)}</p>
+            </article>
+          </div>
+          <h4>Orders</h4>
+          <div className="table-wrap">
+            <table className="money-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Clinic</th>
+                  <th>Order</th>
+                  <th>Status</th>
+                  <th className="num">Gross</th>
+                  <th className="num">Commission</th>
+                  <th className="num">Yours</th>
+                </tr>
+              </thead>
+              <tbody>
+                {revenue.replete.orders.length ? revenue.replete.orders.map((row) => (
+                  <tr key={row.id}>
+                    <td>{dayLabel(row.orderDate)}</td>
+                    <td>{row.clinicId ? <Link to={`/clinics/${row.clinicId}`}>{row.clinic}</Link> : row.clinic}</td>
+                    <td>{row.orderNumber}</td>
+                    <td>{row.commissionStatus ?? '—'}</td>
+                    <td className="num">{money(row.orderTotalCents)}</td>
+                    <td className="num">{money(row.earnedCents)}</td>
+                    <td className="num">{money(row.mineCents)}</td>
+                  </tr>
+                )) : <tr><td colSpan={7} className="muted">No orders in this period.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <PartnerPayoutCard payouts={revenue.replete.partnerPayouts} />
+        </section>
+      ) : null}
+
+      {others.length ? (
+        <section className="revenue-section">
+          <p className="kicker">Other businesses</p>
+          <div className="numbers">
+            {others.map((business) => (
+              <article className="card" key={business.id}>
+                <div className="queue-top">
+                  <Mark glyph={business.glyph} hue={business.hue} />
+                  <h3>{business.name}</h3>
+                </div>
+                {business.channel ? <ChannelBlock story={business.channel} /> : null}
+                {business.social ? <SocialBlock story={business.social} /> : null}
+                <div className="stat-row">
+                  {statMetrics(business).map((metric) => (
+                    <div className="stat" key={metric.label}>
+                      <Count value={metric.value} unit={metric.unit} />
+                      <p>{humanLabel(metric.label)}</p>
+                      <Delta value={metric.value} prev={metric.prev} />
+                    </div>
+                  ))}
+                </div>
+                {business.metrics.filter((metric) => (metric.points?.length ?? 0) > 1).map((metric) => (
+                  <div className="chart-block" key={metric.label}>
+                    <p className="kicker">{humanLabel(metric.label)}</p>
+                    <Area points={metric.points ?? []} />
+                  </div>
+                ))}
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
     </section>
   )
 }
@@ -195,4 +402,8 @@ function Delta({ value, prev }: { value: number; prev?: number }) {
   if (diff === 0) return <p className="delta flat">→ same</p>
   const up = diff > 0
   return <p className={up ? 'delta up' : 'delta down'}>{up ? '↑' : '↓'} {formatNum(Math.abs(diff))}</p>
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return <div className="stat"><span className="metric">{value}</span><p>{label}</p></div>
 }
