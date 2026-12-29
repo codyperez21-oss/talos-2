@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, money } from '../lib/api'
+import { remainingLabel } from '../lib/sessions'
 import { Mark } from '../components/Mark'
 import { QuoteLine } from '../components/QuoteLine'
 import { HoloCore, type CoreRing } from '../components/HoloCore'
@@ -272,7 +273,7 @@ export function Today({ name }: { name: string }) {
               <p className="kicker">{desk.practiceName}</p>
               {desk.renewals.length ? desk.renewals.map((row) => (
                 <article className="confirm-row" key={row.packageId}>
-                  <div><strong>{row.name}</strong><p className="muted">{row.left} of {row.purchased} left · {row.sessionType}</p></div>
+                  <div><strong>{row.name}</strong><p className="muted">{remainingLabel(row.purchased, row.purchased - row.left)} · {row.sessionType}</p></div>
                   <div className="action-row">
                     <Link className="quiet" to={`/clients/${row.clientId}`}>Open client</Link>
                     <button type="button" className="solid" onClick={() => api(`/api/ui/renewals/${row.packageId}/draft`, { method: 'POST' }).then(load)}>Queue renewal text</button>

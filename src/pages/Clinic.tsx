@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, money } from '../lib/api'
+import { dayLabel, etMonth, monthLabel } from '../lib/present'
 import { Area } from '../components/Area'
 import { Drawer } from '../components/Drawer'
 
@@ -70,6 +71,18 @@ export function ClinicPage() {
   }
   if (!data) return <section className="page"><p className="kicker">Clinic</p></section>
   const splitOn = data.shareGroup?.partnerPercent === 50
+  const { year, current: thisMonth, previous: lastMonth } = etMonth()
+  const monthTotals = (prefix: string) => data.orders.filter((order) => (order.orderDate ?? '').startsWith(prefix)).reduce((sum, order) => ({
+    commission: sum.commission + order.earnedCents,
+    partner: sum.partner + order.partnerCents,
+    mine: sum.mine + order.mineCents,
+    gross: sum.gross + order.orderTotalCents,
+    orders: sum.orders + 1,
+  }), { commission: 0, partner: 0, mine: 0, gross: 0, orders: 0 })
+  const thisTotals = monthTotals(thisMonth)
+  const lastTotals = monthTotals(lastMonth)
+  const ytdTotals = monthTotals(year)
+  const showSplit = Boolean(data.shareGroup)
   return (
     <section className="page">
       <p className="kicker"><Link to="/clinics">Clinics</Link> · {data.clinic.status}</p>
@@ -106,18 +119,21 @@ export function ClinicPage() {
           <button type="button" className="quiet" disabled={saving} onClick={() => toggleSplit(false)}>Remove partner split</button>
         ) : null}
       </div>
-      <div className="stat-row">
-        <Stat label="Gross sales" value={money(data.summary.grossCents)} />
-        <Stat label="Commission earned" value={money(data.summary.earnedCents)} />
-        <Stat label={data.shareGroup ? `Partner share ${data.shareGroup.partnerPercent}%` : 'Partner share'} value={money(data.summary.partnerCents)} />
-        <Stat label="Your net" value={money(data.summary.mineCents)} />
-        <Stat label="Orders" value={String(data.summary.orderCount)} />
-      </div>
-      <p className="muted">
-        Average order {money(data.summary.avgOrderCents)}
-        {data.summary.daysSinceLastOrder != null ? ` · ${data.summary.daysSinceLastOrder} days since the last order` : ''}
-        {data.averageDaysBetween != null ? ` · about ${data.averageDaysBetween} days between orders` : ''}
-      </p>
+      <section className="card revenue-panel">
+        <p className="kicker">Replete RX · clinic revenue</p>
+        <div className="stat-row">
+          <Stat label="This month commission" value={money(thisTotals.commission)} />
+          <Stat label="Last month commission" value={money(lastTotals.commission)} />
+          <Stat label="YTD commission" value={money(ytdTotals.commission)} />
+          {showSplit ? <Stat label={`Partner share ${data.shareGroup?.partnerPercent}%`} value={money(ytdTotals.partner)} /> : null}
+          {showSplit ? <Stat label="Your net YTD" value={money(ytdTotals.mine)} /> : <Stat label="Your net YTD" value={money(ytdTotals.commission)} />}
+        </div>
+        <p className="muted">
+          Lifetime gross {money(data.summary.grossCents)} · {data.summary.orderCount} orders · average {money(data.summary.avgOrderCents)}
+          {data.summary.daysSinceLastOrder != null ? ` · ${data.summary.daysSinceLastOrder} days since the last order` : ''}
+          {data.averageDaysBetween != null ? ` · about ${data.averageDaysBetween} days between orders` : ''}
+        </p>
+      </section>
       <section className="card">
         <h3>Touchpoint history</h3>
         {(data.touchpoints ?? []).length ? data.touchpoints.map((row) => (
@@ -144,7 +160,7 @@ export function ClinicPage() {
             <div className="platform-row" key={`${row.product}:${row.sku ?? ''}`}>
               <div>
                 <strong>{row.product}</strong>
-                <p className="muted">{row.sku ?? 'No SKU'} · {row.orderCount} orders{row.lastOrdered ? ` · last ${row.lastOrdered}` : ''}</p>
+                <p className="muted">{row.sku ?? 'No SKU'} · {row.orderCount} orders{row.lastOrdered ? ` · last ${dayLabel(row.lastOrdered)}` : ''}</p>
               </div>
               <div>
                 <p>{row.totalQty} units</p>
@@ -159,36 +175,53 @@ export function ClinicPage() {
         {data.trends.length >= 2 ? <Area points={data.trends.map((point) => ({ date: point.period, value: point.grossCents }))} /> : null}
         {data.trends.length ? data.trends.map((point) => (
           <div className="platform-row" key={point.period}>
-            <strong>{point.period}</strong>
+            <strong>{monthLabel(point.period)}</strong>
             <span>{money(point.grossCents)} · {point.orderCount} orders · commission {money(point.commissionCents)}</span>
           </div>
         )) : <p className="muted">No dated orders yet.</p>}
       </section>
-      <section>
-        <h3>Order history</h3>
-        {data.orders.map((order) => (
-          <article className="card order-block" key={order.id}>
-            <div className="row">
-              <h3>{order.orderNumber}</h3>
-              <span className="chip">{sourceLabel(order.source)}</span>
-              {order.orderStatus ? <span className="chip">{order.orderStatus}</span> : null}
-              {order.commissionStatus ? <span className={order.commissionStatus === 'pending' ? 'chip hold' : 'chip active'}>{order.commissionStatus}</span> : null}
+      <section className="card revenue-panel">
+        <h3>Orders</h3>
+        {data.orders.length ? (
+          <>
+            <div className="table-wrap desktop-table">
+              <table className="money-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Order</th>
+                    <th>Status</th>
+                    <th className="num">Gross</th>
+                    <th className="num">Commission</th>
+                    {showSplit ? <th className="num">Partner</th> : null}
+                    <th className="num">Yours</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.orders.map((order) => (
+                    <OrderRows key={order.id} order={order} showSplit={showSplit} />
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <p className="muted">{order.orderDate ?? 'No date'}</p>
-            <p>Gross {money(order.orderTotalCents)} · commission {money(order.earnedCents)} · partner {money(order.partnerCents)} · yours {money(order.mineCents)}</p>
-            {order.items.length ? (
-              <ul className="order-lines">
-                {order.items.map((item) => (
-                  <li key={`${order.id}:${item.product}:${item.sku ?? ''}`}>
-                    <span>{item.product}{item.sku ? ` · ${item.sku}` : ''} · {item.qty} × {money(item.unitPriceCents)}</span>
-                    <span>{money(item.lineTotalCents)}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="muted">No line items on this order.</p>}
-          </article>
-        ))}
-        {data.orders.length ? null : <p className="muted">No orders yet.</p>}
+            <div className="order-stack">
+              {data.orders.map((order) => (
+                <article className="order-card" key={order.id}>
+                  <div className="row">
+                    <strong>{dayLabel(order.orderDate)}</strong>
+                    <span>{order.orderNumber}</span>
+                    {order.commissionStatus ? <span className={order.commissionStatus === 'pending' ? 'chip hold' : 'chip active'}>{order.commissionStatus}</span> : null}
+                  </div>
+                  <p className="muted">{sourceLabel(order.source)}{order.orderStatus ? ` · ${order.orderStatus}` : ''}</p>
+                  <p>Gross {money(order.orderTotalCents)} · commission {money(order.earnedCents)}{showSplit ? ` · partner ${money(order.partnerCents)}` : ''} · yours {money(order.mineCents)}</p>
+                  {order.items.map((item) => (
+                    <p className="muted" key={`${order.id}:${item.product}:${item.sku ?? ''}`}>{item.product}{item.sku ? ` · ${item.sku}` : ''} · {item.qty} × {money(item.unitPriceCents)} · {money(item.lineTotalCents)}</p>
+                  ))}
+                </article>
+              ))}
+            </div>
+          </>
+        ) : <p className="muted">No orders yet.</p>}
       </section>
       {editing ? (
         <Drawer title="Edit clinic" onClose={() => setEditing(false)}>
@@ -242,6 +275,32 @@ export function ClinicPage() {
         </Drawer>
       ) : null}
     </section>
+  )
+}
+
+function OrderRows({ order, showSplit }: { order: Detail['orders'][number]; showSplit: boolean }) {
+  return (
+    <>
+      <tr>
+        <td>{dayLabel(order.orderDate)}</td>
+        <td>
+          <strong>{order.orderNumber}</strong>
+          <p className="muted">{sourceLabel(order.source)}{order.orderStatus ? ` · ${order.orderStatus}` : ''}</p>
+        </td>
+        <td>{order.commissionStatus ? <span className={order.commissionStatus === 'pending' ? 'chip hold' : 'chip active'}>{order.commissionStatus}</span> : '—'}</td>
+        <td className="num">{money(order.orderTotalCents)}</td>
+        <td className="num">{money(order.earnedCents)}</td>
+        {showSplit ? <td className="num">{money(order.partnerCents)}</td> : null}
+        <td className="num">{money(order.mineCents)}</td>
+      </tr>
+      {order.items.map((item) => (
+        <tr className="line-row" key={`${order.id}:${item.product}:${item.sku ?? ''}`}>
+          <td />
+          <td colSpan={showSplit ? 5 : 4}>{item.product}{item.sku ? ` · ${item.sku}` : ''} · {item.qty} × {money(item.unitPriceCents)}</td>
+          <td className="num">{money(item.lineTotalCents)}</td>
+        </tr>
+      ))}
+    </>
   )
 }
 
