@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import { resetDemo } from '../lib/demo'
 import { playTone } from '../lib/sound'
+import { BrandMark } from './BrandMark'
 import { EtClock } from './EtClock'
 
 const LINKS = [
@@ -51,7 +52,7 @@ export function Shell({ productName, tagline, onSignOut, children, demo }: { pro
       <a className="skip" href="#content">Skip to content</a>
       <aside className="side">
         <div className="brand">
-          <span className="mark-lock" aria-hidden="true" />
+          <BrandMark />
           <div>
             <h1>{productName}</h1>
             <p>{tagline}</p>
@@ -71,6 +72,13 @@ export function Shell({ productName, tagline, onSignOut, children, demo }: { pro
           <button className="quiet" onClick={onSignOut}>Sign out this device</button>
         </div>
       </aside>
+      <header className="brand brand-mobile">
+        <BrandMark />
+        <div>
+          <h1>{productName}</h1>
+          <p>{tagline}</p>
+        </div>
+      </header>
       <main className="main" id="content">
         {demo ? (
           <div className="demo-ribbon">
