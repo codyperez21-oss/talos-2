@@ -4,6 +4,7 @@ import { humanLabel, waited } from '../lib/present'
 import { Mark } from '../components/Mark'
 import { HoldConfirm } from '../components/HoldConfirm'
 import { playTone } from '../lib/sound'
+import { StatusFlag } from '../components/StatusFlag'
 
 type Card = {
   id: string
@@ -179,7 +180,7 @@ export function Approvals() {
             {Array.isArray(card.detail.items) ? (card.detail.items as { itemNo: number; platform: string; action: string; targetHandle?: string; draftText?: string }[]).map((item) => (
               <blockquote className="draft" key={item.itemNo}>{item.platform} · {item.action} {item.targetHandle}<br />{item.draftText}</blockquote>
             )) : null}
-            {typeof card.detail.sendError === 'string' ? <p className="error">{card.detail.sendError.replaceAll('_', ' ')}</p> : null}
+            {typeof card.detail.sendError === 'string' ? <p className="error"><StatusFlag kind="failed">Failed: {card.detail.sendError.replaceAll('_', ' ').replaceAll(':', ', ')}</StatusFlag></p> : null}
             {editing ? <textarea value={edit} onChange={(event) => setEdit(event.target.value)} aria-label="Draft" /> : null}
             <label>Note<input className="field" value={note} onChange={(event) => setNote(event.target.value)} /></label>
             <div className="row">
@@ -212,7 +213,7 @@ export function Approvals() {
                 </>
               )}
             </div>
-            {error ? <p className="error">{error}</p> : null}
+            {error ? <p className="error"><StatusFlag kind="failed">Failed: {error}</StatusFlag></p> : null}
             <p className="muted">Hold the control to confirm. Swipe right to approve a text, left to reject. Keys j k a h r e u.</p>
             <div className="meander" />
             <h3>History</h3>

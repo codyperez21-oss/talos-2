@@ -4,6 +4,7 @@ import { api, money } from '../lib/api'
 import { Drawer } from '../components/Drawer'
 import { SharesView, type Shares } from '../components/Shares'
 import { ClinicOverview, PartnerPayoutCard, type Overview, type PartnerPayouts, type PayoutMonth } from '../components/ClinicMoney'
+import { StatusFlag } from '../components/StatusFlag'
 
 type ShareGroup = { id: string; name: string; partnerLabel: string; partnerPercent: number }
 type Clinic = {
@@ -73,7 +74,7 @@ export function Clinics() {
           <article className="card" key={clinic.id}>
             <div className="row">
               <h3><Link to={`/clinics/${clinic.id}`}>{clinic.name}</Link></h3>
-              {clinic.overdue ? <span className="pill hold">Overdue</span> : null}
+              {clinic.overdue ? <span className="pill hold"><StatusFlag kind="overdue">Overdue</StatusFlag></span> : null}
               {clinic.shareGroup ? <span className="chip split-badge">{clinic.shareGroup.partnerPercent}% Partner Split</span> : null}
             </div>
             <p className="muted">{clinic.contactName} · {clinic.address} · every {clinic.cadenceDays} days{clinic.ageDays != null ? ` · last touch ${clinic.ageDays}d` : ''}</p>
