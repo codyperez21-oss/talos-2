@@ -1,6 +1,6 @@
 const SHELL = 'talos-shell-v1'
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(SHELL).then((cache) => cache.addAll(['/', '/favicon.svg'])))
+  event.waitUntil(caches.open(SHELL).then((cache) => cache.addAll(['/', '/favicon.svg', '/favicon-32.png', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/logo-mark.svg'])))
 })
 self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim())

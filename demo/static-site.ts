@@ -1,4 +1,3 @@
-import { deflateSync, crc32 } from 'node:zlib'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
@@ -9,49 +8,11 @@ export function siteBase(raw = '/talos-2/'): string {
   return withLead.endsWith('/') ? withLead : `${withLead}/`
 }
 
-function chunk(type: string, data: Buffer): Buffer {
-  const length = Buffer.alloc(4)
-  length.writeUInt32BE(data.length, 0)
-  const body = Buffer.concat([Buffer.from(type), data])
-  const sum = Buffer.alloc(4)
-  sum.writeUInt32BE(crc32(body) >>> 0, 0)
-  return Buffer.concat([length, body, sum])
-}
-
-function png(size: number): Buffer {
-  const raw = Buffer.alloc((size * 4 + 1) * size)
-  const bg = [7, 6, 13]
-  const gold = [240, 215, 168]
-  const center = (size - 1) / 2
-  const outer = size * 0.32
-  const inner = size * 0.2
-  for (let y = 0; y < size; y += 1) {
-    const row = y * (size * 4 + 1)
-    raw[row] = 0
-    for (let x = 0; x < size; x += 1) {
-      const distance = Math.hypot(x - center, y - center)
-      const color = distance <= outer && distance >= inner ? gold : bg
-      const index = row + 1 + x * 4
-      raw[index] = color[0]
-      raw[index + 1] = color[1]
-      raw[index + 2] = color[2]
-      raw[index + 3] = 255
-    }
-  }
-  const ihdr = Buffer.alloc(13)
-  ihdr.writeUInt32BE(size, 0)
-  ihdr.writeUInt32BE(size, 4)
-  ihdr[8] = 8
-  ihdr[9] = 6
-  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
-  return Buffer.concat([signature, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))])
-}
-
 function serviceWorker(base: string): string {
   return `const BASE = ${JSON.stringify(base)}
-const SHELL = 'talos-shell-v2'
+const SHELL = 'talos-shell-v3'
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(SHELL).then((cache) => cache.addAll([BASE, BASE + 'favicon.svg']).catch(() => undefined)))
+  event.waitUntil(caches.open(SHELL).then((cache) => cache.addAll([BASE, BASE + 'favicon.svg', BASE + 'favicon-32.png', BASE + 'apple-touch-icon.png', BASE + 'icon-192.png', BASE + 'icon-512.png', BASE + 'logo-mark.svg']).catch(() => undefined)))
   self.skipWaiting()
 })
 self.addEventListener('activate', (event) => {
@@ -98,8 +59,6 @@ export function staticSite(): Plugin {
       const index = readFileSync(indexPath, 'utf8')
       writeFileSync(resolve(outDir, '404.html'), index)
       writeFileSync(resolve(outDir, 'sw.js'), serviceWorker(base))
-      writeFileSync(resolve(outDir, 'icon-192.png'), png(192))
-      writeFileSync(resolve(outDir, 'icon-512.png'), png(512))
       const manifest = {
         name: 'Talos',
         short_name: 'Talos',
@@ -107,9 +66,12 @@ export function staticSite(): Plugin {
         start_url: base,
         scope: base,
         display: 'standalone',
-        background_color: '#03060a',
+        background_color: '#0E1B38',
         theme_color: '#03060a',
         icons: [
+          { src: `${base}favicon.svg`, sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: `${base}favicon-32.png`, sizes: '32x32', type: 'image/png', purpose: 'any' },
+          { src: `${base}apple-touch-icon.png`, sizes: '180x180', type: 'image/png', purpose: 'any' },
           { src: `${base}icon-192.png`, sizes: '192x192', type: 'image/png', purpose: 'any' },
           { src: `${base}icon-512.png`, sizes: '512x512', type: 'image/png', purpose: 'any' },
           { src: `${base}icon-512.png`, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
