@@ -2,7 +2,7 @@ import type { Context } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import type { Db } from '../db.ts'
 import { readRuntimeEnv } from '../runtime-env.ts'
-import { sessionFromToken } from '../domain/auth.ts'
+import { SESSION_COOKIE_MAX_AGE, sessionFromToken } from '../domain/auth.ts'
 import { createHttpGateway, MemoryGateway, type SmsGateway } from '../domain/gateway.ts'
 import { getSecret } from '../domain/records.ts'
 import { isDemoBuild } from '../lib.ts'
@@ -14,11 +14,11 @@ function crossSite(): boolean {
 }
 
 export function readSessionToken(c: Context): string | undefined {
+  const header = c.req.header('authorization')?.replace(/^Bearer\s+/i, '').trim() ?? ''
+  if (header && !header.startsWith('talos_')) return header
   const cookie = getCookie(c, SESSION_COOKIE)
   if (cookie) return cookie
-  const header = c.req.header('authorization')?.replace(/^Bearer\s+/i, '').trim() ?? ''
-  if (!header || header.startsWith('talos_')) return undefined
-  return header
+  return undefined
 }
 
 function exposeDemoSession(c: Context, token: string): void {
@@ -35,7 +35,7 @@ export function writeSessionCookie(c: Context, token: string): void {
       path: '/',
       secure: true,
       partitioned: true,
-      maxAge: 30 * 24 * 60 * 60,
+      maxAge: SESSION_COOKIE_MAX_AGE,
     })
   } else {
     const secure = (readRuntimeEnv('APP_URL') ?? '').startsWith('https://')
@@ -44,7 +44,7 @@ export function writeSessionCookie(c: Context, token: string): void {
       sameSite: 'Lax',
       path: '/',
       secure,
-      maxAge: 30 * 24 * 60 * 60,
+      maxAge: SESSION_COOKIE_MAX_AGE,
     })
   }
   exposeDemoSession(c, token)
@@ -57,9 +57,7 @@ export function clearSessionCookie(c: Context): void {
 }
 
 export function authPayload(token: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  const body: Record<string, unknown> = { ok: true, ...extra }
-  if (crossSite()) body.token = token
-  return body
+  return { ok: true, token, ...extra }
 }
 
 export function deviceId(c: Context): string | null {

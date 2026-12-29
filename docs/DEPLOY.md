@@ -47,7 +47,9 @@ Talos keeps its own magic link, passkey, and device PIN. Supabase Auth is not us
 
 The magic-link email is the existing Resend call (`RESEND_API_KEY` and `EMAIL_FROM`). Supabase Auth SMTP only sends mail for Supabase Auth users, which this app does not create. If Resend is unset, the link is stored and not emailed, and production does not print it.
 
-Pages and the function are different sites, so a cookie set on `supabase.co` is not sent from `github.io`. The function also returns the session token in the login JSON. The Pages build stores it and sends `Authorization: Bearer`. The token is not a Supabase key. Bot keys still start with `talos_` and are not accepted as a session.
+Pages and the function are different sites, so a cookie set on `supabase.co` is not sent from `github.io`. Safari and iOS also drop that third-party cookie. The function returns the session token in the login JSON. The Pages build stores it in `localStorage` and sends `Authorization: Bearer`. The server stores only a SHA-256 hash. A remembered device stays valid for 180 days and slides forward when it is used. Sign out this device, revoke a device in Settings, or Sign out everywhere. The token is not a Supabase key. Bot keys still start with `talos_` and are not accepted as a session.
+
+After this change, apply `supabase/migrations/20261229021010_remembered_devices.sql` and redeploy the `api` function. Then rebuild the Pages site so the browser keeps the device token across reloads.
 
 ## 4. Put the code on GitHub
 

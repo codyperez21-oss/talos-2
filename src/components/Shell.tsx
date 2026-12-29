@@ -21,7 +21,7 @@ const LINKS = [
   ['/settings', 'Settings'],
 ] as const
 
-export function Shell({ productName, tagline, onLock, children, demo }: { productName: string; tagline: string; onLock: () => void; children: React.ReactNode; demo?: boolean }) {
+export function Shell({ productName, tagline, onSignOut, children, demo }: { productName: string; tagline: string; onSignOut: () => void; children: React.ReactNode; demo?: boolean }) {
   const [badge, setBadge] = useState(0)
   const [open, setOpen] = useState(false)
   const [more, setMore] = useState(false)
@@ -68,7 +68,7 @@ export function Shell({ productName, tagline, onLock, children, demo }: { produc
         <div className="side-foot">
           <EtClock />
           <button className="quiet" onClick={() => setOpen(true)}>Command <span className="muted">Ctrl K</span></button>
-          <button className="quiet" onClick={onLock}>Lock</button>
+          <button className="quiet" onClick={onSignOut}>Sign out this device</button>
         </div>
       </aside>
       <main className="main" id="content">
@@ -92,7 +92,7 @@ export function Shell({ productName, tagline, onLock, children, demo }: { produc
         <div className="more-sheet sheet" onClick={() => setMore(false)}>
           <div className="panel" onClick={(event) => event.stopPropagation()}>
             {LINKS.map(([to, label]) => <NavLink key={to} to={to} onClick={() => setMore(false)}>{label}</NavLink>)}
-            <button className="quiet" onClick={onLock}>Lock</button>
+            <button className="quiet" onClick={onSignOut}>Sign out this device</button>
           </div>
         </div>
       ) : null}

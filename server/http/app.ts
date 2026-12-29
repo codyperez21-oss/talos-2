@@ -3,8 +3,9 @@ import { timingSafeEqual } from 'node:crypto'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
 import type { Db } from '../db.ts'
 import {
-  consumeMagicLink, destroySession, hitLimit, lockSession, loginOptions, loginPasskey, openSession,
-  registerPasskey, registrationOptions, savePin, startMagicLink, unlockWithPin, userByEmail,
+  consumeMagicLink, destroyAllSessions, destroySession, deviceLabel, hitLimit, listRememberedDevices,
+  lockSession, loginOptions, loginPasskey, openSession, registerPasskey, registrationOptions,
+  revokeRememberedDevice, savePin, SESSION_TTL_MS, startMagicLink, unlockWithPin, userByEmail,
 } from '../domain/auth.ts'
 import { demoSignInAllowed, exposeLinksAllowed, isDemoBuild, logInfo, sha256Hex } from '../lib.ts'
 import { missingRuntimeSecrets, readRuntimeEnv } from '../runtime-env.ts'
@@ -63,7 +64,7 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
     const db = await getDb()
     const body = await c.req.json().catch(() => null) as { token?: string } | null
-    const consumed = body?.token ? await consumeMagicLink(db, body.token, deviceId(c)) : null
+    const consumed = body?.token ? await consumeMagicLink(db, body.token, deviceId(c), new Date(), deviceLabel(c.req.header('user-agent'))) : null
     if (!consumed) return c.json({ ok: false, error: 'expired' }, 400)
     writeSessionCookie(c, consumed.session)
     return c.json(authPayload(consumed.session, { needsPin: true }))
@@ -77,7 +78,7 @@ export function createApp(getDb: () => Promise<Db>): Hono {
       ? await userByEmail(db, body.email)
       : (await db.select().from(users).limit(1))[0] ?? null
     if (!found) return c.json({ ok: false, error: 'not_found' }, 404)
-    const token = await openSession(db, found.id, deviceId(c), 12 * 60 * 60 * 1000)
+    const token = await openSession(db, found.id, deviceId(c), SESSION_TTL_MS, new Date(), deviceLabel(c.req.header('user-agent')))
     writeSessionCookie(c, token)
     return c.json(authPayload(token))
   })
@@ -138,6 +139,36 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     return c.json({ ok: true })
   })
 
+  app.post('/api/auth/logout-all', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    const db = await getDb()
+    const found = await currentUser(db, c)
+    if (!found || found.locked) return c.json({ ok: false, error: 'unauthorized' }, 401)
+    await destroyAllSessions(db, found.user.id)
+    clearSessionCookie(c)
+    return c.json({ ok: true })
+  })
+
+  app.get('/api/ui/devices', async (c) => {
+    const db = await getDb()
+    const found = await currentUser(db, c)
+    if (!found) return c.json({ ok: false, error: 'unauthorized' }, 401)
+    if (found.locked) return c.json({ ok: false, error: 'locked', hasPin: found.hasPin }, 423)
+    return c.json({ devices: await listRememberedDevices(db, found.user.id, found.session.id) })
+  })
+
+  app.post('/api/ui/devices/:id/revoke', async (c) => {
+    if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
+    const db = await getDb()
+    const found = await currentUser(db, c)
+    if (!found || found.locked) return c.json({ ok: false, error: 'unauthorized' }, 401)
+    const revoked = await revokeRememberedDevice(db, found.user.id, c.req.param('id'))
+    if (!revoked) return c.json({ ok: false, error: 'not_found' }, 404)
+    const current = found.session.id === c.req.param('id')
+    if (current) clearSessionCookie(c)
+    return c.json({ ok: true, current })
+  })
+
   app.post('/api/auth/passkey/register/options', async (c) => {
     if (!csrfOk(c)) return c.json({ ok: false, error: 'forbidden' }, 403)
     const db = await getDb()
@@ -172,7 +203,7 @@ export function createApp(getDb: () => Promise<Db>): Hono {
     const db = await getDb()
     const body = await c.req.json().catch(() => null) as AuthenticationResponseJSON | null
     if (!body) return c.json({ ok: false, error: 'bad_body' }, 400)
-    const logged = await loginPasskey(db, body, deviceId(c), c.req.header('origin'), readRuntimeEnv('APP_URL'))
+    const logged = await loginPasskey(db, body, deviceId(c), c.req.header('origin'), readRuntimeEnv('APP_URL'), new Date(), deviceLabel(c.req.header('user-agent')))
     if (!logged) return c.json({ ok: false, error: 'verify' }, 401)
     writeSessionCookie(c, logged.session)
     return c.json(authPayload(logged.session))

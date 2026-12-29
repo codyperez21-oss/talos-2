@@ -33,7 +33,7 @@ Leave `DEV_LOGIN`, `DEV_EXPOSE_LINKS`, and `DEMO_AUTOREPLY` unset. All three are
 
 `netlify.toml` is left in the repo from an earlier plan. Nothing deploys from it.
 
-Sign in with a magic link (Resend) or, after the first sign-in, a passkey. Then set a device PIN from Settings. The PIN unlocks a later visit on that browser. It is not a second account password. Schema changes are applied with `supabase db push`, not on the first request.
+Sign in once on a device with a magic link (Resend) or a passkey. That browser keeps a remembered device token for 180 days and renews it on use, including reloads and a home-screen launch. Settings lists remembered devices, can revoke one, and can sign out everywhere. A device PIN is optional and is not a second account password. Schema changes are applied with `supabase db push`, not on the first request.
 
 ## Environment
 
