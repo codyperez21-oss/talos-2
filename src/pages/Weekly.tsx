@@ -3,6 +3,7 @@ import { api } from '../lib/api'
 import { formatNum, humanLabel } from '../lib/present'
 import { Mark } from '../components/Mark'
 import { Area } from '../components/Area'
+import { StatusFlag } from '../components/StatusFlag'
 
 type Report = {
   slug: string; name: string; glyph: string; hue: number; missing: boolean; title: string; summary: string
@@ -19,7 +20,7 @@ export function Weekly() {
   if (!data) return <section className="page"><p className="kicker">Review</p></section>
   return (
     <section className="page">
-      <p className="kicker">Week of {data.weekOf} · due {data.deadlineLabel}{data.deadlinePassed ? ' · past due' : ''}</p>
+      <p className="kicker">Week of {data.weekOf} · due {data.deadlineLabel}{data.deadlinePassed ? <> · <StatusFlag kind="past-due">Past due</StatusFlag></> : ''}</p>
       <h2 className="display">Weekly review</h2>
       <div className="row">{data.weeks.map((item) => <button key={item} className={item === data.weekOf ? 'solid' : 'quiet'} onClick={() => setWeek(item)}>{item}</button>)}</div>
       <div className="grid cards">
@@ -27,7 +28,7 @@ export function Weekly() {
           <article className="card" key={report.slug}>
             <Mark glyph={report.glyph} hue={report.hue} />
             <h3>{report.name}</h3>
-            {report.missing ? <p className="error">No report for this week.</p> : <>
+            {report.missing ? <p className="error"><StatusFlag kind="failed">No report for this week.</StatusFlag></p> : <>
               <p>{report.summary}</p>
               {Object.entries(report.metrics).map(([label, value]) => (
                 <p key={label}><span className="metric">{formatNum(value)}</span> {humanLabel(label)}{report.prev[label] != null ? <span className="muted"> · was {formatNum(report.prev[label])}</span> : null}</p>

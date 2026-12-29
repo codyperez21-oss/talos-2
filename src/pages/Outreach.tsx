@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../lib/api'
 import { Drawer } from '../components/Drawer'
+import { StatusFlag } from '../components/StatusFlag'
 
 const STAGES = ['cold', 'contacted', 'replied', 'warm', 'reopened', 'hot_opportunity', 'call_ready', 'won', 'lost', 'bounced', 'do_not_contact']
 const FILTERS = [
@@ -195,7 +196,7 @@ export function Outreach() {
       <h3>Blocked addresses</h3>
       {data.blocked.map((row) => (
         <div className="row" key={row.id}>
-          <p>{row.email} · {row.reason}</p>
+          <p><StatusFlag kind="blocked">Blocked</StatusFlag> · {row.email} · {row.reason}</p>
           <button type="button" className="quiet" onClick={() => api(`/api/ui/blocked/${row.id}`, { method: 'DELETE' }).then(load)}>Unblock</button>
         </div>
       ))}
@@ -210,7 +211,7 @@ export function Outreach() {
           <p>{[detail.lead.contactName, detail.lead.email, detail.lead.phone].filter(Boolean).join(' · ') || 'No contact on file'}</p>
           {detail.lead.sourceUrl ? <p><a href={detail.lead.sourceUrl} target="_blank" rel="noreferrer">Source</a></p> : null}
           {detail.lead.notes ? <p>{detail.lead.notes}</p> : null}
-          {detail.lead.blocked ? <p className="pill hold">This address is blocked</p> : null}
+          {detail.lead.blocked ? <p className="pill hold"><StatusFlag kind="blocked">This address is blocked</StatusFlag></p> : null}
           {detail.lead.blockedId ? <button type="button" className="quiet" onClick={() => api(`/api/ui/blocked/${detail.lead.blockedId}`, { method: 'DELETE' }).then(refreshDetail)}>Unblock address</button> : null}
           {detail.draft ? (
             <article className="card">
@@ -222,7 +223,7 @@ export function Outreach() {
           <label className="field-label">Note
             <input className="field" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Optional note" />
           </label>
-          {error ? <p className="pill hold">{error}</p> : null}
+          {error ? <p className="pill hold"><StatusFlag kind="failed">Failed: {error}</StatusFlag></p> : null}
           <div className="action-row">
             {detail.draft ? <button type="button" className="solid" onClick={() => act('approve', { draftId: detail.draft!.id, seen: detail.draft!.hash })}>Approve</button> : null}
             <button type="button" className="quiet" onClick={() => act('hold')}>Hold</button>
