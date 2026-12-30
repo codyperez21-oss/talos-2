@@ -1,11 +1,10 @@
 import { and, eq, gte, inArray, lte } from 'drizzle-orm'
 import type { Db } from '../db.ts'
-import { addMs, hmacHex, id, logInfo, sha256Hex, toE164 } from '../lib.ts'
+import { addMs, hexToBytes, hmacHex, id, logInfo, sha256Hex, timingSafeEqualBytes, toE164 } from '../lib.ts'
 import { clients, decisions, smsLedger, tenants, textDrafts } from '../schema.ts'
 import { audit, recordDecision } from './records.ts'
-import { gatewayFailure, type SmsGateway } from './gateway.ts'
+import { GATEWAY_NOT_CONNECTED, gatewayFailure, type SmsGateway } from './gateway.ts'
 import { coordinatorSlug } from './access.ts'
-import { timingSafeEqual } from 'node:crypto'
 
 const TEN_SECONDS = 10_000
 const MINUTE = 60_000
@@ -198,6 +197,21 @@ export async function sendDraft(db: Db, gateway: SmsGateway, original: Draft, no
     return true
   } catch (error) {
     const kind = gatewayFailure(error)
+    if (kind === 'not_configured') {
+      await db.update(smsLedger).set({ status: 'failed', error: GATEWAY_NOT_CONNECTED, updatedAt: now }).where(eq(smsLedger.id, ledgerId))
+      await db.update(textDrafts).set({ sendState: 'failed', sendError: GATEWAY_NOT_CONNECTED, updatedAt: now }).where(eq(textDrafts.id, draft.id))
+      await emitResult(db, draft, 'not_sent', GATEWAY_NOT_CONNECTED, now)
+      await audit(db, {
+        tenantId: draft.tenantId,
+        actorType: 'system',
+        action: 'sms.failed',
+        entityType: 'text_draft',
+        entityId: draft.id,
+        meta: { error: 'not_configured' },
+      })
+      logInfo('sms.failed', { draftId: draft.id, error: 'not_configured' })
+      return false
+    }
     if (kind === 'rate') {
       const later = addMs(now, MINUTE)
       await db.update(smsLedger).set({ status: 'failed', error: 'not_sent:rate_limited', updatedAt: now }).where(eq(smsLedger.id, ledgerId))
@@ -285,7 +299,7 @@ export async function sendOperatorTest(db: Db, gateway: SmsGateway, tenantId: st
     return { ok: true, ledger_id: ledgerId, status: 'sent' }
   } catch (error) {
     const kind = gatewayFailure(error)
-    const sendError = kind === 'rejected' ? 'not_sent:gateway_rejected' : kind === 'rate' ? 'not_sent:rate_limited' : 'unknown_outcome'
+    const sendError = kind === 'not_configured' ? GATEWAY_NOT_CONNECTED : kind === 'rejected' ? 'not_sent:gateway_rejected' : kind === 'rate' ? 'not_sent:rate_limited' : 'unknown_outcome'
     await db.update(smsLedger).set({ status: 'failed', error: sendError, updatedAt: now }).where(eq(smsLedger.id, ledgerId))
     return { ok: false, error: sendError }
   }
@@ -303,9 +317,9 @@ export async function applySmsWebhook(db: Db, tenantId: string, rawBody: string,
   if (!Number.isFinite(seconds) || Math.abs(now.getTime() / 1000 - seconds) > 300) return { ok: false, error: 'stale_signature' }
   const expected = hmacHex(signingKey, rawBody + timestamp)
   const presented = signature.replace(/^sha256=/, '')
-  const left = Buffer.from(presented, 'hex')
-  const right = Buffer.from(expected, 'hex')
-  if (left.length === 0 || left.length !== right.length || !timingSafeEqual(left, right)) return { ok: false, error: 'bad_signature' }
+  const left = hexToBytes(presented)
+  const right = hexToBytes(expected)
+  if (!left || !right || !timingSafeEqualBytes(left, right)) return { ok: false, error: 'bad_signature' }
 
   let body: WebhookBody
   try {
