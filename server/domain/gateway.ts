@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
-import { logInfo } from '../lib.ts'
+import { bytesToBase64, logInfo, utf8Bytes } from '../lib.ts'
+
+export const GATEWAY_NOT_CONNECTED = "Texting isn't connected yet, add the gateway in Settings"
 
 export type OutboundText = { id: string; to: string; text: string }
 export type GatewaySendResult = { id: string; state: string }
@@ -14,6 +16,18 @@ export interface SmsGateway {
   send(input: OutboundText): Promise<GatewaySendResult>
   health(): Promise<GatewayHealth>
   registerWebhooks?(callbackUrl: string): Promise<{ registered: string[] }>
+}
+
+export class DisconnectedGateway implements SmsGateway {
+  async send(): Promise<GatewaySendResult> {
+    const error = new Error(GATEWAY_NOT_CONNECTED) as Error & { code?: string }
+    error.code = 'not_configured'
+    throw error
+  }
+
+  async health(): Promise<GatewayHealth> {
+    return { server: 'fail', device: 'unknown', detail: GATEWAY_NOT_CONNECTED, lastSeen: null }
+  }
 }
 
 export class MemoryGateway implements SmsGateway {
@@ -41,8 +55,9 @@ export class MemoryGateway implements SmsGateway {
   }
 }
 
-export function gatewayFailure(error: unknown): 'timeout' | 'rate' | 'rejected' | 'gateway' {
+export function gatewayFailure(error: unknown): 'timeout' | 'rate' | 'rejected' | 'gateway' | 'not_configured' {
   const named = error as { code?: string; status?: number; name?: string }
+  if (named.code === 'not_configured') return 'not_configured'
   if (named.code === 'timeout' || named.name === 'TimeoutError' || named.name === 'AbortError') return 'timeout'
   if (named.status === 429 || named.code === 'rate') return 'rate'
   if (named.status && named.status >= 400 && named.status < 500) return 'rejected'
@@ -59,7 +74,7 @@ export function createHttpGateway(options: {
 }): SmsGateway {
   const fetchImpl = options.fetchImpl ?? fetch
   const base = (options.baseUrl || CLOUD_BASE).replace(/\/$/, '')
-  const authorization = `Basic ${Buffer.from(`${options.username}:${options.password}`).toString('base64')}`
+  const authorization = `Basic ${bytesToBase64(utf8Bytes(`${options.username}:${options.password}`))}`
 
   return {
     async send(input) {

@@ -56,10 +56,10 @@ SMS username, password, signing key, and the Hermes wake URL are not environment
 Use cloud mode.
 
 1. Install SMS Gateway for Android (the capcom6 app) from its releases, F-Droid, or the Play Store. Grant it SMS permission. Leave the phone able to reach the internet.
-2. In the app, turn on the **cloud server**, not the local server. Sign in. Copy the username and password.
-3. In Talos Settings, save the SMS username and password. Check health. The line should stop saying the demo gateway is standing in.
-4. In the Android app, open Settings → Webhooks and copy the signing secret. Paste it into Talos as the webhook signing key. Talos checks `HMAC-SHA256(raw body + X-Timestamp)` against `X-Signature`, and it rejects a timestamp more than five minutes off.
-5. Press **Register webhooks**. That registers `sms:sent`, `sms:delivered`, `sms:failed`, and `system:ping` to `{API_PUBLIC_URL}/api/v1/sms/webhook` when that variable is set, and otherwise to `{APP_URL}/api/v1/sms/webhook`. On Supabase the function sets `API_PUBLIC_URL` from `SUPABASE_URL`, so the phone calls the function and not the Pages site.
+2. On the app **Home** screen, turn on **Cloud Server**, not Local Server, then tap **Start Service**. If the phone is not registered yet, confirm the default Sign Up tab. The username and password appear on that same Home screen, in the Cloud Server section. Copy both.
+3. In Talos Settings, save the SMS username and password. Check health. Until those are saved, Check health says `Texting isn't connected yet, add the gateway in Settings`.
+4. In the Android app, open Settings → Webhooks and copy the **Signing Key**. Paste it into Talos as the webhook signing key. Talos checks `HMAC-SHA256(raw body + X-Timestamp)` against `X-Signature`, and it rejects a timestamp more than five minutes off.
+5. Press **Register webhooks** in Talos Settings. That registers the delivery webhooks `sms:sent`, `sms:delivered`, and `sms:failed`, plus `system:ping`, to `{API_PUBLIC_URL}/api/v1/sms/webhook` when that variable is set, and otherwise to `{APP_URL}/api/v1/sms/webhook`. On Supabase the function sets `API_PUBLIC_URL` from `SUPABASE_URL`, so the phone calls the function and not the Pages site.
 6. Put your own number on the user record (the seed does this for the demo). **Send test to myself** sends one fixed sentence, `Talos gateway test. No client message was sent.` It is ledgered, it skips quiet hours, and it is not a client text.
 
 Client texts have one path. A draft is approved, the server waits out the undo window, it re-checks the SHA-256 of the exact approved bytes, it writes a ledger row as `queued`, and only then does it call the gateway. Delivery webhooks move that row through `sent` and `delivered`. A failure comes back to Today. Quiet hours are 08:00 inclusive to 21:00 exclusive in the tenant timezone. Outside that window the text waits for the next morning and nothing is handed to the phone.
@@ -114,7 +114,7 @@ JSON may contain `clients`, `sessions`, `packages`, `clinics`, `leads`, and `pay
 - Approving an appointment stores the session in Talos even if the optional calendar webhook fails. The address is not sent to bots. Talos is the source of truth for the booking.
 - Talos does not send outreach email. The outreach bot sends, then reports `email_sent`. A body that does not match the approved hash is stored as a failure and shown in the queue.
 - A trading snapshot can still be stored for the historical book. A payload that tries to place an order is rejected. Talos has no trading page and no order button.
-- Until SMS credentials are saved, the gateway is an in-memory stand-in. Health says no phone is connected. A test send is ledgered and does not reach a handset.
+- Until SMS credentials are saved, production refuses the send. The text stays unsent, Approvals shows it as failed with `Texting isn't connected yet, add the gateway in Settings`, and Check health says the same. Tests and the demo build still use the in-memory stand-in.
 - Web Push does nothing until VAPID keys exist. The notification body is generic and does not include the message or a phone number.
 - There is no invite screen yet. Every row is already scoped by tenant, so a second member is a data change rather than a rewrite.
 - `DEMO_AUTOREPLY` writes a stand-in reply so chat is visible before Hermes is connected. Turn it off when the wake webhook is live.

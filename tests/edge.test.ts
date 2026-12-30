@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createApp } from '../server/http/app'
 import { allowedOrigin, preflight, withCors } from '../server/http/cors'
 import { apiPath } from '../server/http/edge-path'
-import { devLoginAllowed, isProd } from '../server/lib'
+import { devLoginAllowed, isProd, secretsMatch } from '../server/lib'
 import { clearRuntimeOverrides, readRuntimeEnv, REQUIRED_RUNTIME_SECRETS } from '../server/runtime-env'
 import { makeWorld } from './helpers'
 
@@ -94,6 +94,20 @@ describe('edge function', () => {
     expect(ok.status).toBe(200)
     expect(await ok.json()).toMatchObject({ ok: true, tenants: 1 })
     await world.close()
+  })
+
+  it('compares the tick secret without the Node Buffer global', () => {
+    const saved = globalThis.Buffer
+    // Hosted Edge runtime does not expose Buffer. The tick check must not need it.
+    // @ts-expect-error intentional removal for the Deno-shaped runtime
+    delete globalThis.Buffer
+    try {
+      expect(typeof Buffer).toBe('undefined')
+      expect(secretsMatch('tick-secret', 'tick-secret')).toBe(true)
+      expect(secretsMatch('other', 'tick-secret')).toBe(false)
+    } finally {
+      globalThis.Buffer = saved
+    }
   })
 
   it('returns a bearer session when the page and the API are on different sites', async () => {

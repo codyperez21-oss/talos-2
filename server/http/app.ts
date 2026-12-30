@@ -1,5 +1,4 @@
 import { Hono } from 'hono'
-import { timingSafeEqual } from 'node:crypto'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
 import type { Db } from '../db.ts'
 import {
@@ -7,7 +6,7 @@ import {
   lockSession, loginOptions, loginPasskey, openSession, registerPasskey, registrationOptions,
   revokeRememberedDevice, savePin, SESSION_TTL_MS, startMagicLink, unlockWithPin, userByEmail,
 } from '../domain/auth.ts'
-import { demoSignInAllowed, exposeLinksAllowed, isDemoBuild, logInfo, sha256Hex } from '../lib.ts'
+import { demoSignInAllowed, exposeLinksAllowed, isDemoBuild, logInfo, secretsMatch, sha256Hex } from '../lib.ts'
 import { missingRuntimeSecrets, readRuntimeEnv } from '../runtime-env.ts'
 import { runTick } from '../domain/tick.ts'
 import { tenants, users } from '../schema.ts'
@@ -225,7 +224,5 @@ export function createApp(getDb: () => Promise<Db>): Hono {
 function tickAuthorized(header: string | undefined): boolean {
   const expected = readRuntimeEnv('TICK_SECRET') ?? ''
   if (!expected || !header) return false
-  const left = Buffer.from(sha256Hex(header))
-  const right = Buffer.from(sha256Hex(expected))
-  return timingSafeEqual(left, right)
+  return secretsMatch(header, expected)
 }

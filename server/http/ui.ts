@@ -20,7 +20,7 @@ import { audit, putSecret, secretIsSet } from '../domain/records.ts'
 import { reopenLead } from '../domain/ingest-outreach.ts'
 import { releaseDue, sendOperatorTest } from '../domain/sms.ts'
 import { apiKeys, appointmentProposals, blockedAddresses, bots, briefDismissals, businesses, clientNotes, clients, deskStates, gatewayStatus, leads, nidoItems, outreachBatches, outreachDrafts, packages, payments, practiceSessions, pushSubscriptions, tenants, textDrafts } from '../schema.ts'
-import { MemoryGateway } from '../domain/gateway.ts'
+import { DisconnectedGateway, MemoryGateway } from '../domain/gateway.ts'
 import { csrfOk, currentUser, gatewayFor } from './context.ts'
 
 type Actor = NonNullable<Awaited<ReturnType<typeof currentUser>>>
@@ -868,7 +868,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     if (isResponse(who)) return who
     const gateway = await gatewayFor(db, who.user.tenantId)
     const health = await gateway.health()
-    const mode = gateway instanceof MemoryGateway ? 'stub' : 'cloud'
+    const mode = gateway instanceof MemoryGateway || gateway instanceof DisconnectedGateway ? 'stub' : 'cloud'
     const lastSeen = health.lastSeen ? new Date(health.lastSeen) : null
     await db.insert(gatewayStatus).values({
       tenantId: who.user.tenantId, mode, serverStatus: health.server, deviceStatus: health.device,

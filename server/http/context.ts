@@ -3,9 +3,9 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import type { Db } from '../db.ts'
 import { readRuntimeEnv } from '../runtime-env.ts'
 import { SESSION_COOKIE_MAX_AGE, sessionFromToken } from '../domain/auth.ts'
-import { createHttpGateway, MemoryGateway, type SmsGateway } from '../domain/gateway.ts'
+import { createHttpGateway, DisconnectedGateway, MemoryGateway, type SmsGateway } from '../domain/gateway.ts'
 import { getSecret } from '../domain/records.ts'
-import { isDemoBuild } from '../lib.ts'
+import { isDemoBuild, isProd } from '../lib.ts'
 
 export const SESSION_COOKIE = 'talos_session'
 
@@ -78,7 +78,7 @@ export async function gatewayFor(db: Db, tenantId: string): Promise<SmsGateway> 
   if (isDemoBuild()) return new MemoryGateway()
   const username = await getSecret(db, tenantId, 'sms_username')
   const password = await getSecret(db, tenantId, 'sms_password')
-  if (!username || !password) return new MemoryGateway()
+  if (!username || !password) return isProd() ? new DisconnectedGateway() : new MemoryGateway()
   const baseUrl = await getSecret(db, tenantId, 'sms_base_url')
   return createHttpGateway({ username, password, baseUrl: baseUrl ?? undefined })
 }

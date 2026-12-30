@@ -2,12 +2,13 @@ import { and, desc, eq, gte, lte } from 'drizzle-orm'
 import { DateTime } from 'luxon'
 import type { Db } from '../db.ts'
 import { quoteForDay } from '../../shared/quote.ts'
-import { civilDate, greetingFor, iso } from '../lib.ts'
+import { civilDate, greetingFor, iso, isProd } from '../lib.ts'
 import {
   actionItems, bots, briefs, briefDismissals, businesses, clientNotes, clients, clinics,
   clinicTouchpoints, documents, gatewayStatus, leads, nidoItems, nidoLog, packages, payments, practiceSessions,
   quotes, tenants, tradingSnapshots, users, watchBriefs, watchItems, weeklyReports,
 } from '../schema.ts'
+import { GATEWAY_NOT_CONNECTED } from './gateway.ts'
 import { loadQueue } from './queue.ts'
 import { clinicBook } from './clinic-orders.ts'
 import { channelStory, numericMetrics, socialStory } from './numbers-story.ts'
@@ -63,7 +64,7 @@ export async function todayPayload(db: Db, userId: string, tenantId: string, now
       mode: gateway?.mode ?? (mode ? 'cloud' : 'stub'),
       server: gateway?.serverStatus ?? (mode ? 'unknown' : 'pass'),
       device: gateway?.deviceStatus ?? (mode ? 'unknown' : 'demo'),
-      detail: gateway?.detail ?? (mode ? 'Not checked yet.' : 'Demo gateway. No phone is connected.'),
+      detail: gateway?.detail ?? (mode ? 'Not checked yet.' : isProd() ? GATEWAY_NOT_CONNECTED : 'Demo gateway. No phone is connected.'),
       lastSeen: iso(gateway?.lastSeen ?? null),
     },
   }
