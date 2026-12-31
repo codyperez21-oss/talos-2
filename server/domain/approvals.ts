@@ -21,6 +21,7 @@ import {
 } from '../schema.ts'
 import { botForBusiness, coordinatorSlug } from './access.ts'
 import { audit, recordDecision } from './records.ts'
+import { recordClinicSendDecision } from './legacy-outreach.ts'
 
 export type DecideInput = {
   tenantId: string
@@ -381,7 +382,7 @@ async function decideOutreach(db: Db, input: DecideInput, now: Date): Promise<De
   if (input.action !== 'approve') return fail('bad_action')
   const drafts = await db.select().from(outreachDrafts).where(eq(outreachDrafts.batchId, batch.id))
   const skipped: { id: string; reason: string }[] = []
-  const approved: Record<string, unknown>[] = []
+  const approved: { draft: typeof outreachDrafts.$inferSelect; lead: typeof leads.$inferSelect }[] = []
   for (const draft of drafts) {
     if (draft.status !== 'pending' && draft.status !== 'needs_reapproval') continue
     const seen = input.seenMap?.[draft.id] ?? input.seenMap?.[draft.draftKey]
@@ -390,18 +391,26 @@ async function decideOutreach(db: Db, input: DecideInput, now: Date): Promise<De
       continue
     }
     const leadRows = await db.select().from(leads).where(eq(leads.id, draft.leadId))
+    const lead = leadRows[0]
+    if (!lead) {
+      skipped.push({ id: draft.draftKey, reason: 'unknown_lead' })
+      continue
+    }
     await db.update(outreachDrafts).set({ status: 'approved', approvedHash: draft.draftHash, failureReason: null }).where(eq(outreachDrafts.id, draft.id))
-    approved.push({ draft_id: draft.draftKey, lead_external_id: leadRows[0]?.externalId ?? null, draft_hash: draft.draftHash })
+    approved.push({ draft: { ...draft, status: 'approved', approvedHash: draft.draftHash }, lead })
   }
   await db.update(outreachBatches).set({
     status: skipped.length ? 'partial' : approved.length ? 'approved' : batch.status,
     decidedAt: now,
     decisionNote: note.value,
   }).where(eq(outreachBatches.id, batch.id))
-  const decisionId = approved.length ? await recordDecision(db, {
-    range: 'outreach', tenantId: input.tenantId, businessId: batch.businessId, botSlug, kind: 'outreach_batch', entityType: 'outreach_batch', entityId: batch.id,
-    payload: { batch_id: batch.batchKey, decision: 'approve', drafts: approved, note: note.value, decided_at: now.toISOString() },
-  }) : null
+  let decisionId: number | null = null
+  for (const item of approved) {
+    const recorded = await recordClinicSendDecision(db, {
+      tenantId: input.tenantId, businessId: batch.businessId, botSlug, draft: item.draft, lead: item.lead, batch, note: note.value, now,
+    })
+    if (decisionId == null) decisionId = recorded
+  }
   await audit(db, { tenantId: input.tenantId, actorType: 'user', actorId: input.userId, action: 'approval.record', entityType: 'outreach_batch', entityId: batch.id, meta: { decision_id: decisionId, approved: approved.length } })
   return { ok: true, recorded: true, undo_until: null, send_state: null, decision_id: decisionId, skipped, new_unreviewed: skipped.length, calendar: null }
 }

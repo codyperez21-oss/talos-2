@@ -89,6 +89,8 @@ The previous paths still answer, so a bot can switch by changing host and key:
 
 `POST /grok-ingest` accepts the old envelope `{ "request_id", "source", "items": [...] }` as well as `events`, a plain array, or a single event. Apollo may still send `lead_upsert`, `lead_event` with `event_type`, `external_id`, `lead_reopen`, `draft_ready` with `to_email`, `reply_received`, `weekly_report`, and `decision_ack`. A draft or lead upsert cannot use an address in `blocked_addresses`. Weekly reports reject more than 15 action items. Soft corrections come back in `alerts[]`.
 
+Apollo lead upserts omit `status` and empty fields. Talos keeps the existing status and details. Apollo drafts may omit `draft_id`; Talos derives a stable id from the lead. After Cody approves, `GET /grok-decisions` returns one item per clinic with `decision_id`, `lead_id`, `batch_id`, `draft_hash`, and `decision` of `approve_outreach` or `send_followup`. Apollo acks each sent email on its own. The Apollo contract is in [docs/API.md](docs/API.md).
+
 `GET /grok-decisions` returns Talos 2 decisions that are still `open`. Rows stored as `legacy_pending` stay off that feed, so a bot is not asked to send them. Approvals stay with Cody. Talos does not send outreach email.
 
 The review queue (`/grok-review-requests`, `/grok-review-result`) is retired and is not mounted.

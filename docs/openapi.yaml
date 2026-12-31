@@ -6,7 +6,9 @@ info:
     Versioned HTTP API for the bots. Authenticate with X-Ingest-Key or Authorization Bearer.
     The same operations are mounted at /api/v1/grok-ingest, /api/v1/grok-decisions,
     /api/v1/grok-bot-messages, and /api/v1/grok-rvltn-clients. Old send acks post to
-    /api/v1/grok-ack.
+    /api/v1/grok-ack. Apollo outreach decisions are one item per clinic, with
+    decision_id, lead_id, batch_id, draft_hash, and decision approve_outreach or
+    send_followup. See docs/API.md.
 servers:
   - url: /api/v1
 paths:
@@ -63,7 +65,7 @@ paths:
   /decisions:
     get:
       operationId: decisions
-      summary: Open decisions. First read stamps picked_up_at.
+      summary: Open decisions. Outreach send approvals are one clinic per item.
       parameters:
         - $ref: "#/components/parameters/IngestKey"
       responses:
