@@ -93,6 +93,7 @@ export async function loadQueue(db: Db, tenantId: string, now = new Date()): Pro
   }
 
   const batches = await db.select().from(outreachBatches).where(eq(outreachBatches.tenantId, tenantId))
+  const pendingDraftLeadIds = new Set<string>()
   for (const batch of batches) {
     if (batch.testMode || !['pending', 'partial', 'needs_reapproval'].includes(batch.status)) continue
     const draftsForBatch = await db.select().from(outreachDrafts).where(eq(outreachDrafts.batchId, batch.id))
@@ -102,6 +103,7 @@ export async function loadQueue(db: Db, tenantId: string, now = new Date()): Pro
     if (!biz) continue
     const enriched = []
     for (const draft of open) {
+      pendingDraftLeadIds.add(draft.leadId)
       const lead = (await db.select().from(leads).where(eq(leads.id, draft.leadId)))[0]
       enriched.push({ id: draft.id, draftKey: draft.draftKey, draftText: draft.draftText, draftHash: draft.draftHash, practiceName: lead?.practiceName ?? '', city: lead?.city ?? '' })
     }
@@ -156,6 +158,7 @@ export async function loadQueue(db: Db, tenantId: string, now = new Date()): Pro
 
   const hot = await db.select().from(leads).where(and(eq(leads.tenantId, tenantId), eq(leads.needsDecision, true), eq(leads.testMode, false)))
   for (const lead of hot) {
+    if (pendingDraftLeadIds.has(lead.id)) continue
     const biz = business.get(lead.businessId)
     if (!biz) continue
     cards.push({

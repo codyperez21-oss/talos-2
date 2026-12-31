@@ -102,7 +102,7 @@ export async function outreachDraft(db: Db, principal: Principal, event: Record<
   if (reopenBatch || batch.status === 'approved') {
     await db.update(outreachBatches).set({ status: 'needs_reapproval' }).where(eq(outreachBatches.id, batch.id))
   }
-  await db.update(leads).set({ needsDecision: true, updatedAt: now }).where(eq(leads.id, lead.id))
+  await db.update(leads).set({ updatedAt: now }).where(eq(leads.id, lead.id))
   await db.insert(leadEvents).values({
     id: id(), tenantId: principal.tenantId, leadId: lead.id, eventType: 'draft_ready',
     summary: textField(event.summary, 280), draftText, draftHash: hash, source: principal.botSlug, createdAt: now,
