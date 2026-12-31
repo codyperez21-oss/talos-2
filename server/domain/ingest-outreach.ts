@@ -6,6 +6,7 @@ import {
   blockedAddresses,
   botMessages,
   bots,
+  decisions,
   leadEvents,
   leads,
   outreachBatches,
@@ -18,10 +19,10 @@ import {
 import type { Principal } from './access.ts'
 import { canBusiness, pickBusiness, touchBot } from './access.ts'
 import { ackDecision } from './records.ts'
-import { decisions } from '../schema.ts'
 import type { Outcome, PushNote } from './ingest-types.ts'
 import { parseFuture, textField } from './ingest-types.ts'
 import { leadExternalId } from './ingest-legacy.ts'
+import { closeDraftSendDecisions, outreachBatchLabel, outreachDraftKey } from './legacy-outreach.ts'
 
 const LEAD_STATUSES = new Set(['cold', 'contacted', 'warm', 'reopened', 'call_ready', 'hot_opportunity', 'won', 'lost', 'unsubscribed', 'bounced', 'do_not_contact'])
 const PLATFORMS = new Set(['instagram', 'linkedin', 'threads', 'x', 'tiktok'])
@@ -48,7 +49,7 @@ export async function outreachDraft(db: Db, principal: Principal, event: Record<
   if ('email' in event || 'to' in event) return { kind: 'rejected', error: 'recipient_is_lead_record' }
   const business = await outreachOf(db, principal, event)
   if (!business) return { kind: 'rejected', error: 'business_required' }
-  const draftKey = typeof event.draft_id === 'string' ? event.draft_id : ''
+  const draftKey = outreachDraftKey(event)
   const externalId = leadExternalId(event)
   if (!DRAFT_ID.test(draftKey)) return { kind: 'rejected', error: 'bad_draft_id' }
   const lead = await leadByExternal(db, principal.tenantId, business.id, externalId)
@@ -67,30 +68,45 @@ export async function outreachDraft(db: Db, principal: Principal, event: Record<
     if (event.draft_hash.toLowerCase() !== hash) return { kind: 'rejected', error: 'hash_mismatch', id: draftKey }
   } else alerts.push('hash_computed')
   const batchKey = typeof event.batch_id === 'string' && DRAFT_ID.test(event.batch_id) ? event.batch_id : draftKey
+  const batchLabel = outreachBatchLabel(event)
   let batch = (await db.select().from(outreachBatches).where(and(eq(outreachBatches.tenantId, principal.tenantId), eq(outreachBatches.batchKey, batchKey))))[0]
   if (!batch) {
     const batchId = id()
     await db.insert(outreachBatches).values({
       id: batchId, tenantId: principal.tenantId, businessId: business.id, batchKey,
-      label: textField(event.label, 200) ?? 'Outreach', kind: event.kind === 'followup' ? 'followup' : 'outreach', status: 'pending', testMode, createdAt: now,
+      label: batchLabel ?? 'Outreach', kind: event.kind === 'followup' ? 'followup' : 'outreach', status: 'pending', testMode, createdAt: now,
     })
     batch = (await db.select().from(outreachBatches).where(eq(outreachBatches.id, batchId)))[0]
-  } else if (!['pending', 'partial', 'needs_reapproval'].includes(batch.status)) return { kind: 'rejected', error: 'already_decided', id: draftKey }
+  } else if (['rejected'].includes(batch.status)) return { kind: 'rejected', error: 'already_decided', id: draftKey }
+  if (batchLabel && batch.label !== batchLabel) {
+    await db.update(outreachBatches).set({ label: batchLabel }).where(eq(outreachBatches.id, batch.id))
+    batch = { ...batch, label: batchLabel }
+  }
   const existing = (await db.select().from(outreachDrafts).where(and(eq(outreachDrafts.batchId, batch.id), eq(outreachDrafts.draftKey, draftKey))))[0]
-  if (existing && existing.draftHash === hash && existing.status === 'pending') return { kind: 'duplicate', id: draftKey, alerts }
-  const status = batch.status === 'approved' ? 'needs_reapproval' : 'pending'
+  if (existing && existing.draftHash === hash && ['pending', 'needs_reapproval', 'approved'].includes(existing.status)) {
+    return { kind: 'duplicate', id: draftKey, alerts }
+  }
+  if (existing?.status === 'sent' && existing.draftHash === hash) return { kind: 'duplicate', id: draftKey, alerts }
+  const reopenBatch = ['approved', 'partial'].includes(batch.status) || existing?.status === 'approved' || existing?.status === 'sent'
+  const status = reopenBatch || existing?.status === 'needs_reapproval' || batch.status === 'needs_reapproval' ? 'needs_reapproval' : 'pending'
   if (existing) {
-    await db.update(outreachDrafts).set({ draftText, draftHash: hash, status, approvedHash: null, firstLine: draftText.slice(0, 80) }).where(eq(outreachDrafts.id, existing.id))
+    await db.update(outreachDrafts).set({ draftText, draftHash: hash, status, approvedHash: null, firstLine: draftText.slice(0, 80), failureReason: null }).where(eq(outreachDrafts.id, existing.id))
     alerts.push('draft_updated')
+    await closeDraftSendDecisions(db, principal.tenantId, existing.id, existing.draftKey, batch.id, now)
   } else {
     await db.insert(outreachDrafts).values({
       id: id(), batchId: batch.id, tenantId: principal.tenantId, leadId: lead.id, draftKey, subject: textField(event.subject, 200),
-      draftText, draftHash: hash, status, firstLine: draftText.slice(0, 80), createdAt: now,
+      draftText, draftHash: hash, status: reopenBatch ? 'needs_reapproval' : 'pending', firstLine: draftText.slice(0, 80), createdAt: now,
     })
   }
-  if (batch.status === 'approved') await db.update(outreachBatches).set({ status: 'needs_reapproval' }).where(eq(outreachBatches.id, batch.id))
+  if (reopenBatch || batch.status === 'approved') {
+    await db.update(outreachBatches).set({ status: 'needs_reapproval' }).where(eq(outreachBatches.id, batch.id))
+  }
   await db.update(leads).set({ needsDecision: true, updatedAt: now }).where(eq(leads.id, lead.id))
-  await db.insert(leadEvents).values({ id: id(), tenantId: principal.tenantId, leadId: lead.id, eventType: 'draft_ready', draftText, draftHash: hash, source: principal.botSlug, createdAt: now })
+  await db.insert(leadEvents).values({
+    id: id(), tenantId: principal.tenantId, leadId: lead.id, eventType: 'draft_ready',
+    summary: textField(event.summary, 280), draftText, draftHash: hash, source: principal.botSlug, createdAt: now,
+  })
   await touchBot(db, principal.tenantId, principal.botSlug, 'activity')
   if (!testMode) pushes.push({ tenantId: principal.tenantId, title: business.name, body: 'An outreach batch is waiting for approval.', tag: `batch:${batchKey}`, url: '/approvals' })
   return { kind: 'accepted', id: draftKey, alerts }
@@ -151,31 +167,61 @@ export async function leadReopened(db: Db, principal: Principal, event: Record<s
   return { kind: 'accepted', id: externalId }
 }
 
+function providedText(event: Record<string, unknown>, key: string, max: number): string | undefined {
+  if (!(key in event)) return undefined
+  const value = textField(event[key], max)
+  if (value == null || value.trim() === '') return undefined
+  return value
+}
+
 export async function upsertLead(db: Db, principal: Principal, event: Record<string, unknown>, testMode: boolean, now: Date): Promise<Outcome> {
   const business = await outreachOf(db, principal, event)
   if (!business) return { kind: 'rejected', error: 'business_required' }
-  const externalId = typeof event.external_id === 'string' ? event.external_id.slice(0, 80) : ''
-  const practiceName = textField(event.practice_name, 200)
+  const externalId = typeof event.external_id === 'string' ? event.external_id.slice(0, 80) : leadExternalId(event).slice(0, 80)
+  const existing = externalId ? await leadByExternal(db, principal.tenantId, business.id, externalId) : null
+  const practiceName = providedText(event, 'practice_name', 200) ?? existing?.practiceName ?? null
   if (!externalId || !practiceName) return { kind: 'rejected', error: 'bad_lead' }
-  const status = typeof event.status === 'string' ? event.status : 'cold'
+  const statusProvided = typeof event.status === 'string' && event.status.trim() !== ''
+  const status = statusProvided ? String(event.status) : (existing?.status ?? 'cold')
   if (!LEAD_STATUSES.has(status)) return { kind: 'rejected', error: 'bad_status', id: externalId }
-  const email = typeof event.public_email === 'string' ? event.public_email.trim().toLowerCase() : null
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { kind: 'rejected', error: 'bad_email', id: externalId }
-  if (email && await addressBlocked(db, principal.tenantId, business.id, email)) return { kind: 'rejected', error: 'blocked_address', id: externalId }
-  const fields = {
-    practiceName, city: textField(event.city, 120), territory: textField(event.territory, 120), status,
-    medicalDirector: textField(event.medical_director, 200), publicEmail: email, phone: textField(event.phone, 40),
-    website: textField(event.website, 300), contactFormUrl: textField(event.contact_form_url, 300),
-    address: textField(event.address, 300), notes: textField(event.notes, 2000), updatedAt: now, testMode,
-  }
-  const existing = await leadByExternal(db, principal.tenantId, business.id, externalId)
+  const emailProvided = 'public_email' in event && typeof event.public_email === 'string' && event.public_email.trim() !== ''
+  const email = emailProvided ? String(event.public_email).trim().toLowerCase() : (existing?.publicEmail ?? null)
+  if (emailProvided && email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { kind: 'rejected', error: 'bad_email', id: externalId }
+  if (emailProvided && email && await addressBlocked(db, principal.tenantId, business.id, email)) return { kind: 'rejected', error: 'blocked_address', id: externalId }
   if (existing) {
-    await db.update(leads).set(fields).where(eq(leads.id, existing.id))
+    const patch: Partial<typeof leads.$inferInsert> = { updatedAt: now }
+    if (providedText(event, 'practice_name', 200)) patch.practiceName = practiceName
+    if (statusProvided) patch.status = status
+    const city = providedText(event, 'city', 120)
+    const territory = providedText(event, 'territory', 120)
+    const medicalDirector = providedText(event, 'medical_director', 200)
+    const phone = providedText(event, 'phone', 40)
+    const website = providedText(event, 'website', 300)
+    const contactFormUrl = providedText(event, 'contact_form_url', 300)
+    const address = providedText(event, 'address', 300)
+    const notes = providedText(event, 'notes', 2000)
+    if (city) patch.city = city
+    if (territory) patch.territory = territory
+    if (medicalDirector) patch.medicalDirector = medicalDirector
+    if (emailProvided) patch.publicEmail = email
+    if (phone) patch.phone = phone
+    if (website) patch.website = website
+    if (contactFormUrl) patch.contactFormUrl = contactFormUrl
+    if (address) patch.address = address
+    if (notes) patch.notes = notes
+    await db.update(leads).set(patch).where(eq(leads.id, existing.id))
     await db.insert(leadEvents).values({ id: id(), tenantId: principal.tenantId, leadId: existing.id, eventType: 'lead_updated', source: principal.botSlug, createdAt: now })
     return { kind: 'accepted', id: externalId, alerts: ['lead_updated'] }
   }
   const leadId = id()
-  await db.insert(leads).values({ id: leadId, tenantId: principal.tenantId, businessId: business.id, externalId, ...fields, createdAt: now })
+  await db.insert(leads).values({
+    id: leadId, tenantId: principal.tenantId, businessId: business.id, externalId, practiceName,
+    city: providedText(event, 'city', 120) ?? null, territory: providedText(event, 'territory', 120) ?? null, status,
+    medicalDirector: providedText(event, 'medical_director', 200) ?? null, publicEmail: email, phone: providedText(event, 'phone', 40) ?? null,
+    website: providedText(event, 'website', 300) ?? null, contactFormUrl: providedText(event, 'contact_form_url', 300) ?? null,
+    address: providedText(event, 'address', 300) ?? null, notes: providedText(event, 'notes', 2000) ?? null,
+    updatedAt: now, testMode, createdAt: now,
+  })
   await db.insert(leadEvents).values({ id: id(), tenantId: principal.tenantId, leadId, eventType: 'lead_created', source: principal.botSlug, createdAt: now })
   await touchBot(db, principal.tenantId, principal.botSlug, 'activity')
   return { kind: 'accepted', id: externalId }
@@ -202,24 +248,44 @@ export async function emailSent(db: Db, principal: Principal, event: Record<stri
   const externalId = leadExternalId(event)
   const lead = await leadByExternal(db, principal.tenantId, business.id, externalId)
   if (!lead) return { kind: 'rejected', error: 'unknown_lead' }
-  const draftKey = typeof event.draft_id === 'string' ? event.draft_id : ''
-  const draft = draftKey ? (await db.select().from(outreachDrafts).where(and(eq(outreachDrafts.tenantId, principal.tenantId), eq(outreachDrafts.draftKey, draftKey))))[0] : undefined
+  const draftKey = typeof event.draft_id === 'string' && event.draft_id.trim() ? event.draft_id.trim() : ''
   const alerts: string[] = []
   let hash: string | null = null
   if (typeof event.body === 'string') hash = sha256Hex(event.body)
   else if (typeof event.body_hash === 'string') hash = event.body_hash.toLowerCase()
+  else if (typeof event.draft_hash === 'string') hash = event.draft_hash.toLowerCase()
+  const draft = await matchSentDraft(db, principal.tenantId, lead.id, draftKey, hash)
   if (draft) {
-    if (draft.approvedHash && hash && hash === draft.approvedHash) await db.update(outreachDrafts).set({ status: 'sent', failureReason: null }).where(eq(outreachDrafts.id, draft.id))
-    else {
+    const approved = Boolean(draft.approvedHash && draft.approvedHash === draft.draftHash && draft.status === 'approved')
+    if (approved && (!hash || hash === draft.approvedHash)) {
+      await db.update(outreachDrafts).set({ status: 'sent', failureReason: null }).where(eq(outreachDrafts.id, draft.id))
+    } else {
       const reason = draft.approvedHash ? 'hash_mismatch' : 'unapproved_send'
       await db.update(outreachDrafts).set({ status: 'failed', failureReason: reason }).where(eq(outreachDrafts.id, draft.id))
       alerts.push(reason)
     }
-  } else if (draftKey) alerts.push('unknown_draft')
-  await db.insert(leadEvents).values({ id: id(), tenantId: principal.tenantId, leadId: lead.id, eventType: 'email_sent', draftHash: hash, source: principal.botSlug, createdAt: now })
+  } else alerts.push('unknown_draft')
+  await db.insert(leadEvents).values({
+    id: id(), tenantId: principal.tenantId, leadId: lead.id, eventType: 'email_sent',
+    summary: textField(event.summary, 280), draftHash: hash, source: principal.botSlug, createdAt: now,
+  })
   await db.update(leads).set({ status: lead.status === 'cold' ? 'contacted' : lead.status, lastTouchAt: now, updatedAt: now }).where(eq(leads.id, lead.id))
   await touchBot(db, principal.tenantId, principal.botSlug, 'activity')
-  return { kind: 'accepted', id: draftKey || externalId, alerts }
+  return { kind: 'accepted', id: draft?.draftKey || draftKey || externalId, alerts }
+}
+
+async function matchSentDraft(db: Db, tenantId: string, leadId: string, draftKey: string, hash: string | null) {
+  if (draftKey) {
+    return (await db.select().from(outreachDrafts).where(and(eq(outreachDrafts.tenantId, tenantId), eq(outreachDrafts.draftKey, draftKey))))[0]
+  }
+  const drafts = await db.select().from(outreachDrafts).where(and(eq(outreachDrafts.tenantId, tenantId), eq(outreachDrafts.leadId, leadId)))
+  const approved = drafts.filter((draft) => draft.status === 'approved')
+  if (hash) {
+    const hashed = approved.find((draft) => draft.approvedHash === hash || draft.draftHash === hash)
+    if (hashed) return hashed
+  }
+  if (approved.length === 1) return approved[0]
+  return approved.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]
 }
 
 export async function socialBatch(db: Db, principal: Principal, event: Record<string, unknown>, testMode: boolean, now: Date, pushes: PushNote[]): Promise<Outcome> {

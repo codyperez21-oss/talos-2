@@ -11,6 +11,7 @@ import { openDecisions } from '../domain/records.ts'
 import { apiKeys, botMessages, bots, clients, leadEvents, leads, packages, practiceSessions, tenants } from '../schema.ts'
 import { getSecret } from '../domain/records.ts'
 import { parseAckBody } from '../domain/ingest-legacy.ts'
+import { materializeClinicDecisions, presentOutreachDecision } from '../domain/legacy-outreach.ts'
 
 async function principal(db: Db, c: Context): Promise<Principal | 'limited' | null> {
   const header = c.req.header('x-ingest-key') || c.req.header('authorization')?.replace(/^Bearer\s+/i, '') || ''
@@ -49,6 +50,8 @@ function mountBot(app: Hono, getDb: () => Promise<Db>, paths: { ingest: string; 
     const who = await principal(db, c)
     if (who === 'limited') return c.json({ error: 'rate_limited' }, 429)
     if (!who) return c.json({ error: 'unauthorized' }, 401)
+    const loaded = await openDecisions(db, who, new Date())
+    await materializeClinicDecisions(db, who, loaded)
     const rows = await openDecisions(db, who, new Date())
     const leadIds = rows.filter((row) => row.entityType === 'lead' && row.entityId).map((row) => row.entityId as string)
     const leadRows = leadIds.length ? await db.select().from(leads).where(inArray(leads.id, leadIds)) : []
@@ -70,17 +73,27 @@ function mountBot(app: Hono, getDb: () => Promise<Db>, paths: { ingest: string; 
         status: row.status,
       }
     }
-    const weekly = rows.filter((row) => row.kind === 'weekly_decision' || (row.id >= 4_000_000_001 && row.id < 5_000_000_001)).map(item)
-    const social = rows.filter((row) => row.kind === 'social_decision' || (row.id >= 5_000_000_001 && row.id < 6_000_000_001)).map(item)
-    const rvltn = rows.filter((row) => row.kind.startsWith('approve_rvltn_') || row.kind === 'rvltn_text_result' || (row.id >= 6_000_000_001 && row.id < 7_000_000_001)).map(item)
-    const outreach = rows.filter((row) => ['send_followup', 'approve_outreach', 'hold', 'skip', 'mark_won', 'mark_lost', 'lead_decision', 'outreach_batch'].includes(row.kind) || row.id >= 7_000_000_001).map(item)
+    const outreachKinds = new Set(['send_followup', 'approve_outreach', 'hold', 'skip', 'mark_won', 'mark_lost', 'lead_decision', 'outreach_batch'])
+    const presented: Record<string, unknown>[] = []
+    for (const row of rows) {
+      if (outreachKinds.has(row.kind) || row.id >= 7_000_000_001) {
+        const outreachItem = await presentOutreachDecision(db, row)
+        if (outreachItem) presented.push(outreachItem)
+        continue
+      }
+      presented.push(item(row))
+    }
+    const weekly = presented.filter((row) => row.kind === 'weekly_decision' || (Number(row.decision_id) >= 4_000_000_001 && Number(row.decision_id) < 5_000_000_001))
+    const social = presented.filter((row) => row.kind === 'social_decision' || (Number(row.decision_id) >= 5_000_000_001 && Number(row.decision_id) < 6_000_000_001))
+    const rvltn = presented.filter((row) => String(row.kind).startsWith('approve_rvltn_') || row.kind === 'rvltn_text_result' || (Number(row.decision_id) >= 6_000_000_001 && Number(row.decision_id) < 7_000_000_001))
+    const outreach = presented.filter((row) => outreachKinds.has(String(row.kind)) || Number(row.decision_id) >= 7_000_000_001)
     return c.json({
       weekly_decisions: weekly,
       weekly_action_decisions: weekly,
       social_decisions: social,
       rvltn_decisions: rvltn,
       outreach_decisions: outreach,
-      decisions: rows.map(item),
+      decisions: presented,
     })
   })
 

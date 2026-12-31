@@ -26,11 +26,11 @@ A malformed body is HTTP 400. A well-formed body is HTTP 200 even when individua
 
 `rvltn_appointment_proposed`. `proposal_id`, `client_id`, `start` with an offset. `end` is optional. `session_type` is `training` or `recovery`. `location` is optional. The decision feed later carries `location_source` and never the address.
 
-`draft_ready`. An outreach email draft. The recipient is the lead. An `email` or `to` field on the event is rejected with `recipient_is_lead_record`. `to_email` is accepted and must match the lead. A blocked lead address, or a blocked `to_email`, is rejected with `blocked_address`. The lead key may be `lead_external_id` or `external_id`.
+`draft_ready`. An outreach email draft. The recipient is the lead. An `email` or `to` field on the event is rejected with `recipient_is_lead_record`. `to_email` is accepted and must match the lead. A blocked lead address, or a blocked `to_email`, is rejected with `blocked_address`. The lead key may be `lead_external_id` or `external_id`. `draft_id` is optional. When Apollo omits it, Talos uses a stable id derived from the lead external id. `batch_label` is stored as the batch name and shown on the approval card. The same draft text retried is a duplicate. Changed text clears the previous approval and needs Cody to approve again.
 
-`email_sent`. The bot already sent. Talos records it. If the body hash does not match the approved hash, the draft is marked failed and the queue shows it. The send is still stored, so a mismatched send is visible.
+`email_sent`. The bot already sent. Talos records it. `draft_id` is optional. When Apollo omits it, Talos matches the lead's approved outreach draft. If the body hash does not match the approved hash, the draft is marked failed and the queue shows it. The send is still stored, so a mismatched send is visible.
 
-`reply_received`, `lead_reopened` (alias `lead_reopen`), `lead_created`, `lead_updated`, `lead_upsert`, `status_change`. A `lead_event` with `event_type` is treated as that event. `lead_reopen` needs `new_email`, `reason`, an `http` or `https` `source_url`, and `old_email`. The old address is written to `blocked_addresses`. A lead upsert cannot set `public_email` to a blocked address. `hot_opportunity` and `call_ready` mark the lead as needing a decision and can raise a push. The push text does not include the message or an address.
+`reply_received`, `lead_reopened` (alias `lead_reopen`), `lead_created`, `lead_updated`, `lead_upsert`, `status_change`. A `lead_event` with `event_type` is treated as that event. `lead_reopen` needs `new_email`, `reason`, an `http` or `https` `source_url`, and `old_email`. The old address is written to `blocked_addresses`. A lead upsert cannot set `public_email` to a blocked address. Status is server-owned: an upsert that omits `status` keeps the existing status, including `unsubscribed`, `bounced`, and `do_not_contact`. Omitted or empty fields are left unchanged. `hot_opportunity` and `call_ready` mark the lead as needing a decision and can raise a push. The push text does not include the message or an address.
 
 `social_batch_ready`. Replaces items while the batch is still pending.
 
@@ -74,11 +74,47 @@ Returns the open decisions and stamps `picked_up_at` on the first read. `GET /gr
 
 An approved single-recipient text does not emit `approve_rvltn_text`. After the send attempt Talos emits `rvltn_text_result` (`handed_to_gateway` or `not_sent`). Group approvals and holds of any mode emit `approve_rvltn_text`. A hold carries no `draft_text`. Rejecting a text is local. It does not add a decision, so an older bot is not asked to send it.
 
+## Apollo contract
+
+Apollo is the Replete RX outreach bot. It uses the old envelope and the `/grok-*` paths.
+
+`POST /grok-ingest` lead upsert, no status, empty fields omitted:
+
+```json
+{ "request_id": "…", "source": "apollo", "items": [{ "type": "lead_upsert", "external_id": "clinic-1", "practice_name": "Harbor Clinic", "public_email": "front@harbor.example" }] }
+```
+
+`POST /grok-ingest` draft, no `draft_id`:
+
+```json
+{ "type": "lead_event", "event_type": "draft_ready", "external_id": "clinic-1", "occurred_at": "2026-12-31T12:00:00-05:00", "summary": "Intro draft", "draft_text": "…", "to_email": "front@harbor.example", "batch_id": "batch-1", "batch_label": "Thursday Tampa" }
+```
+
+After Cody approves the exact draft hash in Talos, `GET /grok-decisions` returns one sendable item per clinic:
+
+```json
+{ "decision_id": 7000000001, "lead_id": "clinic-1", "batch_id": "batch-1", "draft_hash": "…", "decision": "approve_outreach" }
+```
+
+A follow-up batch uses `decision: "send_followup"`. Unapproved, rejected, and redraft decisions are not sendable. `legacy_pending` rows stay hidden.
+
+Apollo reports the send, then acks that clinic only:
+
+```json
+{ "type": "lead_event", "event_type": "email_sent", "external_id": "clinic-1" }
+```
+
+```json
+{ "items": [{ "decision_id": 7000000001, "result": "applied", "note": "sent" }] }
+```
+
+Acking one clinic leaves the rest of the batch open. A sent email does not come back on the next poll.
+
 `approve_rvltn_appointment` with `applied: true` means the session already exists. Do not create another. Times are UTC. `location_source` is `proposal`, `edited`, `client_address_on_file`, or `none`.
 
 ## `POST /grok-ack`
 
-Old send acks. Body `{ "items": [{ "decision_id", "result", "note" }] }`, or one such object. `result` is `applied`, `failed`, or `ignored`. `applied` maps to `done` and `ignored` maps to `skipped`. The same `request_id` returns the original response.
+Old send acks. Body `{ "items": [{ "decision_id", "result", "note" }] }`, or one such object. `result` is `applied`, `failed`, or `ignored`. `applied` maps to `done` and `ignored` maps to `skipped`. The same `request_id` returns the original response. Apollo acks one clinic decision at a time. That ack does not close the other clinics in the same batch.
 
 ## `GET /bot-messages`
 

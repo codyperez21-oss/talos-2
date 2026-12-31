@@ -5,6 +5,7 @@ import { blockedAddresses, leadEvents, leads, outreachBatches, outreachDrafts } 
 import { botForBusiness } from './access.ts'
 import { decide } from './approvals.ts'
 import { audit, recordDecision } from './records.ts'
+import { recordClinicSendDecision } from './legacy-outreach.ts'
 
 const ACTIONS = new Set(['approve', 'hold', 'skip', 'won', 'lost', 'dnc', 'note'])
 
@@ -93,10 +94,11 @@ export async function actOnLead(
     await db.update(outreachDrafts).set({ status: 'approved', approvedHash: draft.draftHash, failureReason: null }).where(eq(outreachDrafts.id, draft.id))
     await db.update(leads).set({ needsDecision: false, updatedAt: now }).where(eq(leads.id, lead.id))
     await refreshBatch(db, draft.batchId, now)
-    const decisionId = await recordDecision(db, {
-      range: 'outreach', tenantId: input.tenantId, businessId: lead.businessId, botSlug: await botForBusiness(db, input.tenantId, lead.businessId),
-      kind: 'outreach_batch', entityType: 'outreach_draft', entityId: draft.id,
-      payload: { draft_id: draft.draftKey, lead_external_id: lead.externalId, decision: 'approve', draft_hash: draft.draftHash, note: note.value, decided_at: now.toISOString() },
+    const batch = (await db.select().from(outreachBatches).where(eq(outreachBatches.id, draft.batchId)))[0]
+    if (!batch) return { ok: false as const, error: 'not_found' }
+    const decisionId = await recordClinicSendDecision(db, {
+      tenantId: input.tenantId, businessId: lead.businessId, botSlug: await botForBusiness(db, input.tenantId, lead.businessId),
+      draft: { ...draft, status: 'approved', approvedHash: draft.draftHash }, lead, batch, note: note.value, now,
     })
     await logEvent(db, input.tenantId, lead.id, 'decision', 'approve', note.value, now)
     await audit(db, { tenantId: input.tenantId, actorType: 'user', actorId: input.userId, action: 'approval.record', entityType: 'outreach_draft', entityId: draft.id, meta: { decision_id: decisionId } })
