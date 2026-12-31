@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { DateTime } from 'luxon'
 import type { Db } from '../db.ts'
 import { addMs, containsContact, hasExplicitOffset, id, sha256Hex } from '../lib.ts'
@@ -372,6 +372,7 @@ async function decideOutreach(db: Db, input: DecideInput, now: Date): Promise<De
   const botSlug = await botForBusiness(db, input.tenantId, batch.businessId)
   if (input.action === 'reject') {
     await db.update(outreachBatches).set({ status: 'rejected', decidedAt: now, decisionNote: note.value }).where(eq(outreachBatches.id, batch.id))
+    await clearCampaignLeadFlags(db, batch.id, now)
     const decisionId = await recordDecision(db, {
       range: 'outreach', tenantId: input.tenantId, businessId: batch.businessId, botSlug, kind: 'outreach_batch', entityType: 'outreach_batch', entityId: batch.id,
       payload: { batch_id: batch.batchKey, decision: 'reject', drafts: [], note: note.value, decided_at: now.toISOString() },
@@ -404,6 +405,7 @@ async function decideOutreach(db: Db, input: DecideInput, now: Date): Promise<De
     decidedAt: now,
     decisionNote: note.value,
   }).where(eq(outreachBatches.id, batch.id))
+  await clearCampaignLeadFlags(db, batch.id, now)
   let decisionId: number | null = null
   for (const item of approved) {
     const recorded = await recordClinicSendDecision(db, {
@@ -413,6 +415,13 @@ async function decideOutreach(db: Db, input: DecideInput, now: Date): Promise<De
   }
   await audit(db, { tenantId: input.tenantId, actorType: 'user', actorId: input.userId, action: 'approval.record', entityType: 'outreach_batch', entityId: batch.id, meta: { decision_id: decisionId, approved: approved.length } })
   return { ok: true, recorded: true, undo_until: null, send_state: null, decision_id: decisionId, skipped, new_unreviewed: skipped.length, calendar: null }
+}
+
+async function clearCampaignLeadFlags(db: Db, batchId: string, now: Date) {
+  const drafts = await db.select({ leadId: outreachDrafts.leadId }).from(outreachDrafts).where(eq(outreachDrafts.batchId, batchId))
+  const leadIds = [...new Set(drafts.map((draft) => draft.leadId))]
+  if (!leadIds.length) return
+  await db.update(leads).set({ needsDecision: false, updatedAt: now }).where(inArray(leads.id, leadIds))
 }
 
 async function decideAction(db: Db, input: DecideInput, now: Date): Promise<DecideResult> {

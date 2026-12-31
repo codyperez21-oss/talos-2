@@ -111,6 +111,8 @@ describe('Apollo Talos 2 contract', () => {
     expect(batch?.label).toBe('Thursday Tampa')
     const queue = await loadQueue(world.db, world.tenantId)
     expect(queue.cards.some((card) => card.family === 'outreach_batch' && card.title === 'Thursday Tampa')).toBe(true)
+    expect(queue.cards.some((card) => card.family === 'lead')).toBe(false)
+    expect((await world.db.select().from(leads).where(eq(leads.externalId, 'clinic-draft')))[0]?.needsDecision).toBe(false)
 
     const retry = await ingest(world.db, world.apollo, { ...payload, request_id: 'apollo-draft-retry', dry_run: false })
     expect(retry).toMatchObject({ duplicates: 1, accepted: 0 })
