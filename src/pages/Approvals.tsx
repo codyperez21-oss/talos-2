@@ -36,6 +36,9 @@ export function Approvals() {
   const [note, setNote] = useState('')
   const [edit, setEdit] = useState('')
   const [editing, setEditing] = useState(false)
+  const [redrafting, setRedrafting] = useState(false)
+  const [appt, setAppt] = useState({ start: '', end: '', location: '', type: 'recovery' })
+  const [social, setSocial] = useState<Record<number, { decision: string; text: string }>>({})
   const [error, setError] = useState('')
   const [toast, setToast] = useState<{ text: string; family: string; id: string; until: number | null } | null>(null)
   const [flashId, setFlashId] = useState<string | null>(null)
@@ -51,6 +54,15 @@ export function Approvals() {
     setNote('')
     setEditing(false)
     setEdit(typeof card?.detail.draftText === 'string' ? card.detail.draftText : '')
+    setRedrafting(false)
+    setAppt({
+      start: typeof card?.detail.startAt === 'string' ? toLocal(card.detail.startAt) : '',
+      end: typeof card?.detail.endAt === 'string' ? toLocal(card.detail.endAt) : '',
+      location: typeof card?.detail.location === 'string' ? card.detail.location : '',
+      type: card?.detail.sessionType === 'training' ? 'training' : 'recovery',
+    })
+    const items = Array.isArray(card?.detail.items) ? card!.detail.items as { itemNo: number; draftText?: string }[] : []
+    setSocial(Object.fromEntries(items.map((item) => [item.itemNo, { decision: 'include', text: item.draftText ?? '' }])))
   }, [card?.id])
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -87,7 +99,11 @@ export function Approvals() {
     const seenMap: Record<string, string> = {}
     const drafts = Array.isArray(card.detail.drafts) ? card.detail.drafts as { id: string; draftHash: string }[] : []
     for (const draft of drafts) seenMap[draft.id] = draft.draftHash
-    const items = Array.isArray(card.detail.items) ? (card.detail.items as { itemNo: number; draftHash?: string }[]).map((item) => ({ item_no: item.itemNo, decision: 'include' })) : undefined
+    const items = Array.isArray(card.detail.items) ? (card.detail.items as { itemNo: number; draftHash?: string }[]).map((item) => ({
+      item_no: item.itemNo,
+      decision: social[item.itemNo]?.decision ?? 'include',
+      text: social[item.itemNo]?.decision === 'edit' ? social[item.itemNo]?.text : undefined,
+    })) : undefined
     for (const item of (card.detail.items as { itemNo: number; draftHash?: string }[] | undefined) ?? []) {
       if (item.draftHash) seenMap[String(item.itemNo)] = item.draftHash
     }
@@ -95,7 +111,14 @@ export function Approvals() {
       const result = await api<Decide>('/api/ui/decide', {
         method: 'POST',
         body: JSON.stringify({
-          family: card.family, id: card.id, action, note, seen: card.detail.draftHash, seenMap, items, text: editing ? edit : undefined, ...extra,
+          family: card.family, id: card.id, action, note, seen: card.family === 'appointment' ? card.detail.startKey : card.detail.draftHash, seenMap, items,
+          text: editing && card.family !== 'appointment' ? edit : undefined,
+          start: card.family === 'appointment' && (editing || action === 'edit') ? withOffset(appt.start) : undefined,
+          end: card.family === 'appointment' && (editing || action === 'edit') && appt.end ? withOffset(appt.end) : undefined,
+          location: card.family === 'appointment' && (editing || action === 'edit') ? appt.location : undefined,
+          type: card.family === 'appointment' && (editing || action === 'edit') ? appt.type : undefined,
+          confirm: extra.confirm === true || (action === 'approve' && card.detail.stale === true),
+          ...extra,
         }),
       })
       const text = result.send_state === 'queued'
@@ -119,7 +142,7 @@ export function Approvals() {
     load()
   }
   if (!queue) return <section className="page"><p className="kicker">Approvals</p></section>
-  const label = card?.family === 'text' && card.detail.recipientMode === 'single' ? 'Approve and send' : card?.family === 'text' ? 'Approve batch' : 'Approve'
+  const label = card?.detail.stale ? 'Send anyway' : card?.family === 'text' && card.detail.recipientMode === 'single' ? 'Approve and send' : card?.family === 'text' ? 'Approve batch' : 'Approve'
   const history = card ? queue.history.filter((item) => item.businessName === card.businessName) : []
   return (
     <section className="page">
@@ -174,15 +197,35 @@ export function Approvals() {
             {typeof card.detail.draftText === 'string' ? <blockquote className="draft">{card.detail.draftText}</blockquote> : null}
             {typeof card.detail.text === 'string' ? <blockquote className="draft">{card.detail.text}</blockquote> : null}
             {typeof card.detail.startAt === 'string' ? <p>{new Date(card.detail.startAt).toLocaleString()}</p> : null}
+            {card.detail.past ? <p className="error">This time has passed</p> : null}
+            {typeof card.detail.inboundPreview === 'string' && card.detail.inboundPreview ? <p className="muted">Inbound: {card.detail.inboundPreview}</p> : null}
+            {Array.isArray(card.detail.groupNames) && card.detail.groupNames.length ? <p className="muted">Group: {(card.detail.groupNames as string[]).join(', ')}</p> : null}
+            {typeof card.detail.location === 'string' && card.detail.location ? <p className="muted">{card.detail.location}</p> : null}
             {Array.isArray(card.detail.drafts) ? (card.detail.drafts as { id: string; practiceName: string; draftText: string }[]).map((draft) => (
               <blockquote className="draft" key={draft.id}><strong>{draft.practiceName}</strong><br />{draft.draftText}</blockquote>
             )) : null}
             {Array.isArray(card.detail.items) ? (card.detail.items as { itemNo: number; platform: string; action: string; targetHandle?: string; draftText?: string }[]).map((item) => (
-              <blockquote className="draft" key={item.itemNo}>{item.platform} · {item.action} {item.targetHandle}<br />{item.draftText}</blockquote>
+              <blockquote className="draft" key={item.itemNo}>
+                {item.platform} · {item.action} {item.targetHandle}<br />
+                {social[item.itemNo]?.decision === 'edit' ? <textarea className="field" value={social[item.itemNo]?.text ?? ''} onChange={(event) => setSocial({ ...social, [item.itemNo]: { decision: 'edit', text: event.target.value } })} /> : item.draftText}
+                <div className="action-row">
+                  <button type="button" className="quiet" onClick={() => setSocial({ ...social, [item.itemNo]: { decision: 'skip', text: social[item.itemNo]?.text ?? '' } })}>Skip</button>
+                  <button type="button" className="quiet" onClick={() => setSocial({ ...social, [item.itemNo]: { decision: 'edit', text: social[item.itemNo]?.text ?? item.draftText ?? '' } })}>Edit</button>
+                  <button type="button" className="quiet" onClick={() => setSocial({ ...social, [item.itemNo]: { decision: 'include', text: item.draftText ?? '' } })}>Include</button>
+                </div>
+              </blockquote>
             )) : null}
             {typeof card.detail.sendError === 'string' ? <p className="error"><StatusFlag kind="failed">Failed: {card.detail.sendError.replaceAll('_', ' ').replaceAll(':', ', ')}</StatusFlag></p> : null}
-            {editing ? <textarea value={edit} onChange={(event) => setEdit(event.target.value)} aria-label="Draft" /> : null}
+            {editing && card.family === 'appointment' ? (
+              <div className="grid">
+                <label>Start<input className="field" type="datetime-local" value={appt.start} onChange={(event) => setAppt({ ...appt, start: event.target.value })} /></label>
+                <label>End<input className="field" type="datetime-local" value={appt.end} onChange={(event) => setAppt({ ...appt, end: event.target.value })} /></label>
+                <label>Location<input className="field" value={appt.location} onChange={(event) => setAppt({ ...appt, location: event.target.value })} /></label>
+                <label>Type<select className="field" value={appt.type} onChange={(event) => setAppt({ ...appt, type: event.target.value })}><option value="recovery">Recovery</option><option value="training">Training</option></select></label>
+              </div>
+            ) : editing ? <textarea value={edit} onChange={(event) => setEdit(event.target.value)} aria-label="Draft" /> : null}
             <label>Note<input className="field" value={note} onChange={(event) => setNote(event.target.value)} /></label>
+            {redrafting ? <p className="muted">A note is required to send this back for a redraft.</p> : null}
             <div className="row">
               {card.family === 'delivery' ? (
                 <>
@@ -202,13 +245,18 @@ export function Approvals() {
                   {Array.isArray(card.detail.options) ? (card.detail.options as { id: string; label: string }[]).map((option) => (
                     <button key={option.id} className="quiet" onClick={() => act('option', { optionId: option.id })}>{option.label}</button>
                   )) : null}
+                  <button className="quiet" onClick={() => act('changes')}>Changes</button>
+                  <button className="quiet" onClick={() => { if (!note.trim()) { setError('A note is required'); return } act('other') }}>Other</button>
                   <button className="danger" onClick={() => act('dismiss')}>Dismiss</button>
                 </>
               ) : (
                 <>
-                  <HoldConfirm label={editing ? 'Save and approve' : label} onConfirm={() => act(editing ? 'edit' : 'approve')} />
+                  <HoldConfirm label={editing ? 'Save and approve' : label} onConfirm={() => act(editing ? 'edit' : 'approve', card.detail.stale ? { confirm: true } : {})} />
                   <button className="quiet" onClick={() => setEditing(true)}>Edit</button>
                   <button className="quiet" onClick={() => act('hold')}>Hold</button>
+                  {(card.family === 'text' || card.family === 'appointment' || card.family === 'social_batch') ? (
+                    <button className="quiet" onClick={() => { if (!note.trim()) { setRedrafting(true); setError('A note is required to redraft'); return } act('redraft') }}>Redraft</button>
+                  ) : null}
                   <button className="danger" onClick={() => act('reject')}>Reject</button>
                 </>
               )}
@@ -230,6 +278,22 @@ export function Approvals() {
       {toast ? <div className="toast" role="status"><span>{toast.text}</span>{toast.until ? <button className="quiet" onClick={undo}>Undo</button> : null}</div> : null}
     </section>
   )
+}
+
+function toLocal(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function withOffset(local: string): string {
+  const date = new Date(local)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const offset = -date.getTimezoneOffset()
+  const sign = offset >= 0 ? '+' : '-'
+  const abs = Math.abs(offset)
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:00${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
 }
 
 function snippet(detail: Record<string, unknown>): string {

@@ -10,7 +10,10 @@ import { importWorkspace, type ImportPayload } from '../domain/import-data.ts'
 import { DOCUMENT_BUCKETS, listDocuments, openDocument, removeDocument, saveDocument, type DocumentBucket } from '../domain/documents.ts'
 import { loadQueue } from '../domain/queue.ts'
 import { clinicBook, clinicDetail, logClinicTouch, setClinicShare, setPartnerPayout, updateClinicProfile } from '../domain/clinic-orders.ts'
-import { queueRenewalDraft, setDeskState, todayDesk } from '../domain/today-desk.ts'
+import { confirmRenewal, queueRenewalDraft, setDeskState, todayDesk } from '../domain/today-desk.ts'
+import { markNotesPending, skipSessionNotes, submitSessionNotes } from '../domain/session-notes.ts'
+import { maybeDraftForSession, recordConfirmationReply, syncConfirmationDraft } from '../domain/session-texts.ts'
+import { emitSessionEvent } from '../domain/calendar-events.ts'
 import { actOnLead, leadDetail, redraftDraft, removeDraft } from '../domain/outreach-desk.ts'
 import { importPathCsv } from '../domain/path-import.ts'
 import { botCards, clientDetail, clientList, clinicBoard, nidoPayload, numbersPayload, todayPayload, tradingPayload, watchPayload, weeklyPayload } from '../domain/read.ts'
@@ -115,6 +118,15 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const who = await actor(db, c)
     if (isResponse(who)) return who
     const result = await queueRenewalDraft(db, who.user.tenantId, c.req.param('id'))
+    return c.json(result, result.ok ? 200 : result.error === 'not_found' ? 404 : 400)
+  })
+
+  app.post('/api/ui/renewals/:id/confirm', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const body = await c.req.json().catch(() => null) as { sessions?: unknown; priceCents?: unknown; travelFeeCents?: unknown } | null
+    const result = await confirmRenewal(db, who.user.tenantId, c.req.param('id'), body ?? {})
     return c.json(result, result.ok ? 200 : result.error === 'not_found' ? 404 : 400)
   })
 
@@ -329,8 +341,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const client = body?.clientId ? (await db.select().from(clients).where(and(eq(clients.id, String(body.clientId)), eq(clients.tenantId, who.user.tenantId))))[0] : null
     const start = typeof body?.startsAt === 'string' ? new Date(body.startsAt) : null
     const status = sessionStatus(body?.status) ?? 'scheduled'
-    const note = typeof body?.note === 'string' ? body.note.trim() : ''
-    if (!client || !start || Number.isNaN(start.getTime()) || (note && containsContact(note))) return c.json({ ok: false, error: 'bad_body' }, 400)
+    if (!client || !start || Number.isNaN(start.getTime())) return c.json({ ok: false, error: 'bad_body' }, 400)
     let packageId = await ownedPackage(db, client.id, typeof body?.packageId === 'string' ? body.packageId : null)
     if (typeof body?.packageId === 'string' && !packageId) return c.json({ ok: false, error: 'bad_package' }, 400)
     if (!packageId && status === 'completed' && client.billingMode !== 'per_session') {
@@ -344,9 +355,17 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
       location: typeof body?.location === 'string' ? body.location.slice(0, 200) : client.address,
       sessionType: body?.sessionType === 'training' ? 'training' : client.clientType === 'training' ? 'training' : 'recovery',
       status, travelFeeCents: Number.isInteger(travel) && travel > 0 ? travel : 0,
-      nonclinicalNote: note ? note.slice(0, 500) : null,
+      notesDelivery: status === 'completed' ? 'pending' : null,
     })
     if (status === 'completed') await shiftUsed(db, packageId, 1)
+    await emitSessionEvent(db, {
+      tenantId: who.user.tenantId, businessId: client.businessId, sessionId, clientId: client.id, clientName: client.name,
+      start, end: typeof body?.endsAt === 'string' ? new Date(body.endsAt) : null,
+      location: typeof body?.location === 'string' ? body.location.slice(0, 200) : client.address,
+      sessionType: body?.sessionType === 'training' ? 'training' : client.clientType === 'training' ? 'training' : 'recovery',
+      status, change: status === 'completed' ? 'completed' : 'created',
+    })
+    await maybeDraftForSession(db, sessionId)
     const rate = Number(body?.rateCents)
     if (Number.isInteger(rate) && rate > 0) {
       await db.insert(payments).values({
@@ -365,8 +384,6 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const existing = (await db.select().from(practiceSessions).where(and(eq(practiceSessions.id, c.req.param('id')), eq(practiceSessions.tenantId, who.user.tenantId))))[0]
     if (!existing || !body) return c.json({ ok: false, error: 'not_found' }, 404)
     const status = sessionStatus(body.status) ?? existing.status
-    const note = typeof body.note === 'string' ? body.note.trim() : existing.nonclinicalNote
-    if (typeof body.note === 'string' && containsContact(body.note)) return c.json({ ok: false, error: 'bad_text' }, 400)
     const start = typeof body.startsAt === 'string' ? new Date(body.startsAt) : existing.startsAt
     if (Number.isNaN(start.getTime())) return c.json({ ok: false, error: 'bad_body' }, 400)
     let packageId = existing.packageId
@@ -385,13 +402,53 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     if (wasDone && (!nowDone || packageId !== existing.packageId)) await shiftUsed(db, existing.packageId, -1)
     if (nowDone && (!wasDone || packageId !== existing.packageId)) await shiftUsed(db, packageId, 1)
     const travel = Number(body.travelFeeCents)
+    const location = typeof body.location === 'string' ? body.location.slice(0, 200) : existing.location
     await db.update(practiceSessions).set({
       status, startsAt: start, packageId,
-      location: typeof body.location === 'string' ? body.location.slice(0, 200) : existing.location,
-      nonclinicalNote: note ? note.slice(0, 500) : null,
+      location,
       travelFeeCents: Number.isInteger(travel) && travel >= 0 ? travel : existing.travelFeeCents,
+      notesDelivery: nowDone && !wasDone && !existing.notesSubmittedAt ? 'pending' : existing.notesDelivery,
     }).where(eq(practiceSessions.id, existing.id))
-    return c.json({ ok: true })
+    const updated = (await db.select().from(practiceSessions).where(eq(practiceSessions.id, existing.id)))[0]!
+    const client = (await db.select().from(clients).where(eq(clients.id, existing.clientId)))[0]
+    if (client) {
+      const change = nowDone && !wasDone ? 'completed' : status === 'canceled' ? 'canceled' : status === 'no_show' ? 'no_show' : start.getTime() !== existing.startsAt.getTime() ? 'moved' : 'updated'
+      await emitSessionEvent(db, {
+        tenantId: who.user.tenantId, businessId: existing.businessId, sessionId: existing.id, clientId: client.id, clientName: client.name,
+        start, end: existing.endsAt, location, sessionType: existing.sessionType, status, change,
+      })
+    }
+    if (nowDone && !wasDone) await markNotesPending(db, existing.id)
+    await syncConfirmationDraft(db, updated, existing)
+    return c.json({ ok: true, needsNotes: nowDone && !existing.notesSubmittedAt })
+  })
+
+  app.post('/api/ui/sessions/:id/notes', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const body = await c.req.json().catch(() => null) as { note?: string; focusTag?: string } | null
+    const result = await submitSessionNotes(db, {
+      tenantId: who.user.tenantId, sessionId: c.req.param('id'), note: body?.note ?? '', focusTag: body?.focusTag ?? null,
+    })
+    return c.json(result, result.ok ? 200 : result.error === 'not_found' ? 404 : 400)
+  })
+
+  app.post('/api/ui/sessions/:id/notes/skip', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const result = await skipSessionNotes(db, who.user.tenantId, c.req.param('id'))
+    return c.json(result, result.ok ? 200 : result.error === 'not_found' ? 404 : 400)
+  })
+
+  app.post('/api/ui/sessions/:id/reply', async (c) => {
+    const db = await getDb()
+    const who = await actor(db, c)
+    if (isResponse(who)) return who
+    const body = await c.req.json().catch(() => null) as { reply?: string; dates?: string } | null
+    const result = await recordConfirmationReply(db, who.user.tenantId, c.req.param('id'), body?.reply ?? '', body?.dates ?? null)
+    return c.json(result, result.ok ? 200 : result.error === 'not_found' ? 404 : 400)
   })
 
   app.post('/api/ui/payments', async (c) => {
@@ -431,7 +488,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const proposals = await db.select().from(appointmentProposals).where(and(eq(appointmentProposals.tenantId, who.user.tenantId), eq(appointmentProposals.status, 'pending')))
     const names = new Map((await db.select().from(clients).where(eq(clients.tenantId, who.user.tenantId))).map((row) => [row.id, row.name]))
     return c.json({
-      sessions: sessions.map((row) => ({ id: row.id, clientId: row.clientId, name: names.get(row.clientId) ?? 'Session', startsAt: row.startsAt.toISOString(), endsAt: row.endsAt?.toISOString() ?? null, location: row.location, sessionType: row.sessionType, status: row.status, note: row.nonclinicalNote, packageId: row.packageId })),
+      sessions: sessions.map((row) => ({ id: row.id, clientId: row.clientId, name: names.get(row.clientId) ?? 'Session', startsAt: row.startsAt.toISOString(), endsAt: row.endsAt?.toISOString() ?? null, location: row.location, sessionType: row.sessionType, status: row.status, note: row.nonclinicalNote, packageId: row.packageId, notesSubmittedAt: row.notesSubmittedAt?.toISOString() ?? null, notesFocusTag: row.notesFocusTag, notesDelivery: row.notesDelivery })),
       proposals: proposals.map((row) => ({ id: row.id, clientId: row.clientId, name: names.get(row.clientId) ?? 'Proposal', startAt: row.startAt.toISOString(), endAt: row.endAt?.toISOString() ?? null, location: row.location, sessionType: row.sessionType, status: row.status })),
     })
   })
@@ -511,6 +568,24 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const batches = await db.select().from(outreachBatches).where(and(eq(outreachBatches.businessId, business.id), eq(outreachBatches.testMode, false))).orderBy(desc(outreachBatches.createdAt))
     const drafts = await db.select().from(outreachDrafts).where(eq(outreachDrafts.tenantId, who.user.tenantId))
     const blocked = await db.select().from(blockedAddresses).where(eq(blockedAddresses.businessId, business.id))
+    const leadName = new Map(leadRows.map((row) => [row.id, row.practiceName]))
+    const recentBatches = batches.filter((batch) => batch.decidedAt && !['pending', 'partial', 'needs_reapproval'].includes(batch.status)).slice(0, 12).map((batch) => {
+      const rows = drafts.filter((draft) => draft.batchId === batch.id)
+      return {
+        id: batch.id,
+        label: batch.label,
+        status: batch.status,
+        decidedAt: batch.decidedAt?.toISOString() ?? null,
+        approved: rows.filter((draft) => draft.status === 'approved').length,
+        sent: rows.filter((draft) => draft.status === 'sent').length,
+        failed: rows.filter((draft) => draft.status === 'failed').length,
+        sentBack: rows.filter((draft) => draft.status === 'needs_reapproval').length,
+        removed: rows.filter((draft) => draft.status === 'skipped').length,
+        problems: rows.filter((draft) => draft.status === 'failed' || draft.failureReason).map((draft) => ({
+          leadId: draft.leadId, practiceName: leadName.get(draft.leadId) ?? 'Clinic', reason: draft.failureReason ?? draft.status,
+        })),
+      }
+    })
     return c.json({
       business: { id: business.id, name: business.name, glyph: business.glyph, hue: business.hue, deityName: business.deityName },
       leads: leadRows.map((row) => ({
@@ -523,6 +598,7 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
           id: draft.id, leadId: draft.leadId, subject: draft.subject, status: draft.status, hash: draft.draftHash, failureReason: draft.failureReason, firstLine: draft.firstLine, text: draft.draftText,
         })),
       })),
+      recentBatches,
       blocked: blocked.map((row) => ({ id: row.id, email: row.email, reason: row.reason })),
     })
   })
@@ -801,13 +877,16 @@ export function registerUiRoutes(app: Hono, getDb: () => Promise<Db>): void {
       if (allowed.has(name) && typeof value === 'string' && value.trim()) await putSecret(db, who.user.tenantId, name, value.trim())
     }
     for (const row of body?.businesses ?? []) {
+      const existing = (await db.select().from(businesses).where(and(eq(businesses.id, row.id), eq(businesses.tenantId, who.user.tenantId))))[0]
+      const merged = row.config ? { ...(existing?.config ?? {}), ...row.config } : undefined
+      if (merged && 'auto_send_day_before' in (row.config ?? {})) merged.auto_send_day_before = row.config?.auto_send_day_before === true
       await db.update(businesses).set({
         ...(typeof row.name === 'string' ? { name: row.name.slice(0, 80) } : {}),
         ...(typeof row.epithet === 'string' ? { epithet: row.epithet.slice(0, 80) } : {}),
         ...(typeof row.deityName === 'string' ? { deityName: row.deityName.slice(0, 40) } : {}),
         ...(typeof row.glyph === 'string' ? { glyph: row.glyph.slice(0, 4) } : {}),
         ...(typeof row.hue === 'number' ? { hue: row.hue } : {}),
-        ...(row.config ? { config: row.config as typeof businesses.$inferInsert.config } : {}),
+        ...(merged ? { config: merged as typeof businesses.$inferInsert.config } : {}),
       }).where(and(eq(businesses.id, row.id), eq(businesses.tenantId, who.user.tenantId)))
     }
     await audit(db, { tenantId: who.user.tenantId, actorType: 'user', actorId: who.user.id, action: 'settings.update', entityType: 'tenant', entityId: who.user.tenantId, meta: null })

@@ -42,6 +42,10 @@ A malformed body is HTTP 400. A well-formed body is HTTP 200 even when individua
 
 `trading_snapshot`. Display only. Keys named `place_order`, `submit_order`, `new_order`, or `live_trading` are rejected with `paper_only`.
 
+`morning_brief`. `{ "type": "morning_brief", "date": "YYYY-MM-DD", "body": "…" }`. Upserts the morning brief for that date. A coordinator or a practice-scoped key may post it.
+
+`session_notes_submitted`. Coordinator only. `{ "type": "session_notes_submitted", "session_id": "…", "focus_tag": "Mobility" }`. Records that notes were submitted. The note text is not accepted and is never stored.
+
 `revenue_snapshot`. Outreach workspaces only. Any other kind is `revenue_workspace_only`. Unknown clinic is `unknown_clinic`. A key that cannot see the named business is `business_required`.
 
 ```json
@@ -133,6 +137,16 @@ When Cody sends a chat message and a wake URL is configured, Talos POSTs:
 ```
 
 Header `X-Talos-Signature` is `sha256=` plus HMAC-SHA256 of the raw body, keyed with the saved secret. The message body is not included. Fetch it from `GET /bot-messages`.
+
+Session notes use the same URL, secret, and both signature headers. The body is `{ "type": "session_note", "event": "session_note.submitted", "session_id", "client_id", "client_name", "session_date", "session_type", "focus_tag", "note", "submitted_at" }`. Talos does not store `note`. After Hermes hands the note to Chiron, record the submission with `POST /api/v1/sessions/:id/notes-submitted` `{ "focus_tag": "Mobility" }` or the `session_notes_submitted` ingest event.
+
+## Client texts
+
+Day-after check-ins are created as pending drafts and send only after approval. Day-before confirmations send automatically by default, still through the same hash, quiet-hours, and ledger path, and only between 8 AM and 9 PM America/New_York. Set the practice config `auto_send_day_before` to `false` to keep confirmations as drafts.
+
+## Calendar
+
+Hermes mirrors appointments to the practice calendar. Talos records `rvltn_session_changed` on the decision feed when a session is created, moved, completed, canceled, or marked no-show, with `client_name`, `location`, `status`, and a color hint (`training` red, `recovery` green). The optional `CALENDAR_WEBHOOK_URL` remains a secondary fan-out on appointment approval. Do not run a second writer against the same calendar.
 
 ## SMS delivery webhook
 

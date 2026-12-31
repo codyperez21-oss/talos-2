@@ -5,6 +5,7 @@ import {
   decisionAck, emailSent, leadReopened, messageAck, outreachDraft, replyReceived, socialBatch, statusChange, tradingSnapshot, upsertLead, weeklyReport,
 } from './ingest-outreach.ts'
 import { revenueSnapshot } from './ingest-revenue.ts'
+import { morningBrief, sessionNotesSubmitted } from './ingest-briefs.ts'
 import type { Outcome, PushNote } from './ingest-types.ts'
 
 export type { Outcome, PushNote } from './ingest-types.ts'
@@ -45,6 +46,10 @@ export async function handleIngestEvent(db: Db, principal: Principal, event: Rec
       return tradingSnapshot(db, principal, event, now)
     case 'revenue_snapshot':
       return revenueSnapshot(db, principal, event)
+    case 'morning_brief':
+      return morningBrief(db, principal, event, now)
+    case 'session_notes_submitted':
+      return sessionNotesSubmitted(db, principal, event, now)
     default:
       return { kind: 'rejected', error: 'unknown_type' }
   }

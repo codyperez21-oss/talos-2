@@ -13,8 +13,10 @@ import {
   smsLedger,
   socialBatches,
   socialItems,
+  tenants,
   textDrafts,
 } from '../schema.ts'
+import { DateTime } from 'luxon'
 
 export type QueueCard = {
   id: string
@@ -43,6 +45,8 @@ export async function loadQueue(db: Db, tenantId: string, now = new Date()): Pro
   const business = new Map(businessRows.map((row) => [row.id, row]))
   const clientRows = await db.select().from(clients).where(eq(clients.tenantId, tenantId))
   const clientName = new Map(clientRows.map((row) => [row.id, row.name]))
+  const tenant = (await db.select().from(tenants).where(eq(tenants.id, tenantId)))[0]
+  const zone = tenant?.timezone ?? 'America/New_York'
   const cards: QueueCard[] = []
 
   const drafts = await db.select().from(textDrafts).where(and(eq(textDrafts.tenantId, tenantId), eq(textDrafts.testMode, false)))
@@ -62,6 +66,16 @@ export async function loadQueue(db: Db, tenantId: string, now = new Date()): Pro
           stale: Boolean(draft.expiresAt && draft.expiresAt.getTime() <= now.getTime()),
           expiresAt: iso(draft.expiresAt),
         },
+      })
+    } else if (draft.sendState === 'queued' || draft.sendState === 'pending_release') {
+      const until = draft.sendAfter ?? draft.releaseAt
+      const when = until ? DateTime.fromJSDate(until, { zone }).toFormat('h:mm a') : 'the next open hour'
+      cards.push({
+        id: draft.id, family: 'delivery', businessId: biz.id, businessName: biz.name, glyph: biz.glyph, hue: biz.hue,
+        title: clientName.get(draft.clientId ?? '') ?? 'Client',
+        subtitle: `Queued until ${when} ET`,
+        createdAt: draft.updatedAt.toISOString(),
+        detail: { sendState: draft.sendState, sendError: draft.sendError, text: draft.finalText ?? draft.draftText, queued: true, sendAfter: iso(until) },
       })
     } else if (draft.sendState === 'failed' || (draft.sendState === 'sent' && draft.updatedAt.getTime() < now.getTime() - 5 * 60 * 1000)) {
       const ledger = (await db.select().from(smsLedger).where(eq(smsLedger.draftId, draft.id)))

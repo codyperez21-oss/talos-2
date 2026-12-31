@@ -8,6 +8,8 @@ import { HoloCore, type CoreRing } from '../components/HoloCore'
 import { CommandWheel } from '../components/CommandWheel'
 import { EtClock } from '../components/EtClock'
 import { Drawer } from '../components/Drawer'
+import { DirectionsLink } from '../components/DirectionsLink'
+import { SessionNotes } from '../components/SessionNotes'
 
 type TodayData = {
   greeting: string
@@ -22,11 +24,12 @@ type TodayData = {
   gateway: { mode: string; server: string; device: string; detail: string }
 }
 
-type SessionRow = { id: string; clientId: string; name: string; startsAt: string; when: string; sessionType: string; status: string; location?: string | null }
+type SessionRow = { id: string; clientId: string; name: string; startsAt: string; when: string; sessionType: string; status: string; location?: string | null; confirmationReply?: string | null; confirmationRescheduleNote?: string | null; title?: string }
 type Desk = {
   practiceName: string
   confirmations: SessionRow[]
-  focus: { key: string; title: string; detail: string; href: string; kind: string; sessionId?: string; clientId?: string; packageId?: string }[]
+  completions: SessionRow[]
+  focus: { key: string; title: string; detail: string; href: string; kind: string; sessionId?: string; clientId?: string; packageId?: string; clientName?: string }[]
   cards: { revenueCents: number; travelCents: number; sessions: number; renewals: number }
   revenue: {
     practiceName: string
@@ -47,6 +50,7 @@ type Desk = {
   }
   sessions: { upcoming: SessionRow[]; recent: SessionRow[] }
   renewals: { packageId: string; clientId: string; name: string; left: number; purchased: number; sessionType: string }[]
+  renewalDue: { packageId: string; clientId: string; name: string; left: number; purchased: number; sessionType: string }[]
 }
 
 type Modal = 'revenue' | 'travel' | 'sessions' | 'renewals' | null
@@ -57,6 +61,10 @@ export function Today({ name }: { name: string }) {
   const [focus, setFocus] = useState('queue')
   const [modal, setModal] = useState<Modal>(null)
   const [reschedule, setReschedule] = useState<Record<string, string>>({})
+  const [replyDates, setReplyDates] = useState<Record<string, string>>({})
+  const [notesFor, setNotesFor] = useState<{ id: string; first: string } | null>(null)
+  const [briefOpen, setBriefOpen] = useState(true)
+  const [renewForm, setRenewForm] = useState<Record<string, { sessions: string; price: string; travel: string }>>({})
   const load = () => {
     api<TodayData>('/api/ui/today').then(setData).catch(() => undefined)
     api<Desk>('/api/ui/today/desk').then(setDesk).catch(() => undefined)
@@ -67,8 +75,13 @@ export function Today({ name }: { name: string }) {
     document.addEventListener('visibilitychange', onVis)
     return () => document.removeEventListener('visibilitychange', onVis)
   }, [])
-  async function patchSession(id: string, body: Record<string, string>) {
+  async function patchSession(id: string, body: Record<string, string>, first?: string) {
     await api(`/api/ui/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(body) })
+    if (body.status === 'completed') setNotesFor({ id, first: first || 'them' })
+    load()
+  }
+  async function reply(id: string, value: string) {
+    await api(`/api/ui/sessions/${id}/reply`, { method: 'POST', body: JSON.stringify({ reply: value, dates: replyDates[id] }) })
     load()
   }
   async function mark(key: string, action: string) {
@@ -97,7 +110,13 @@ export function Today({ name }: { name: string }) {
       <header className="today-head">
         <p className="kicker">{data.dateLabel}</p>
         <h2 className="display">{data.greeting}, {first}.</h2>
-        {data.brief ? <p className="lede">{data.brief.body}</p> : null}
+        {data.brief && briefOpen ? (
+          <article className="card brief-sheet">
+            <p className="kicker">Morning brief</p>
+            <p className="lede">{data.brief.body}</p>
+            <button className="quiet" onClick={() => api(`/api/ui/briefs/${data.brief!.id}/dismiss`, { method: 'POST' }).then(() => { setBriefOpen(false); setData({ ...data, brief: null }) })}>Got it</button>
+          </article>
+        ) : data.brief ? <p className="lede">{data.brief.body}</p> : null}
         <div className="row today-actions">
           <p className={`pill ${tone}`}>{data.gateway.detail}</p>
           {data.brief ? <button className="quiet" onClick={() => api(`/api/ui/briefs/${data.brief!.id}/dismiss`, { method: 'POST' }).then(() => setData({ ...data, brief: null }))}>Set aside</button> : null}
@@ -134,6 +153,7 @@ export function Today({ name }: { name: string }) {
             <p className="kicker">Next</p>
             <strong>{data.timeline[0] ? data.timeline[0].name : 'Clear'}</strong>
             <p>{data.timeline[0] ? `${data.timeline[0].time} · ${data.timeline[0].type}` : 'No session on the calendar today.'}</p>
+            {data.timeline[0]?.location ? <p><DirectionsLink location={data.timeline[0].location} /></p> : null}
           </article>
         </div>
       </div>
@@ -152,14 +172,41 @@ export function Today({ name }: { name: string }) {
             <article className="confirm-row" key={row.id}>
               <div>
                 <strong>{row.name}</strong>
-                <p className="muted">{row.when} · {row.sessionType}{row.location ? ` · ${row.location}` : ''}</p>
+                <p className="muted">{row.when} · {row.sessionType}{row.location ? <> · <DirectionsLink location={row.location} /></> : null}</p>
+                {row.confirmationReply ? <p className="muted">Client replied: {row.confirmationReply}{row.confirmationRescheduleNote ? ` · ${row.confirmationRescheduleNote}` : ''}</p> : null}
               </div>
               <div className="action-row">
                 <button type="button" className="solid" onClick={() => patchSession(row.id, { status: 'confirmed' })}>Confirm</button>
-                <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'completed' })}>Complete</button>
+                <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'completed' }, row.name.split(' ')[0])}>Complete</button>
                 <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'canceled' })}>Cancel</button>
                 <input className="field" type="datetime-local" value={reschedule[row.id] ?? ''} onChange={(event) => setReschedule({ ...reschedule, [row.id]: event.target.value })} aria-label={`Reschedule ${row.name}`} />
                 <button type="button" className="quiet" onClick={() => { if (reschedule[row.id]) patchSession(row.id, { startsAt: new Date(reschedule[row.id]).toISOString() }) }}>Reschedule</button>
+              </div>
+              <div className="action-row">
+                <span className="muted">Client replied:</span>
+                <button type="button" className="quiet" onClick={() => reply(row.id, 'yes')}>Yes</button>
+                <button type="button" className="quiet" onClick={() => reply(row.id, 'no')}>No</button>
+                <input className="field" value={replyDates[row.id] ?? ''} onChange={(event) => setReplyDates({ ...replyDates, [row.id]: event.target.value })} placeholder="Dates they offered" aria-label={`Reschedule dates for ${row.name}`} />
+                <button type="button" className="quiet" onClick={() => reply(row.id, 'reschedule')}>Wants to reschedule</button>
+              </div>
+            </article>
+          ))}
+        </section>
+      ) : null}
+
+      {desk?.completions.length ? (
+        <section className="card">
+          <p className="kicker">Did the session happen?</p>
+          {desk.completions.map((row) => (
+            <article className="confirm-row" key={row.id}>
+              <div>
+                <strong>{row.title ?? `Did ${row.name}'s session happen?`}</strong>
+                <p className="muted">{row.when} · {row.sessionType}{row.location ? <> · <DirectionsLink location={row.location} /></> : null}</p>
+              </div>
+              <div className="action-row">
+                <button type="button" className="solid" onClick={() => patchSession(row.id, { status: 'completed' }, row.name.split(' ')[0])}>Completed</button>
+                <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'no_show' })}>No-show</button>
+                <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'canceled' })}>Canceled</button>
               </div>
             </article>
           ))}
@@ -179,6 +226,7 @@ export function Today({ name }: { name: string }) {
                 <Link className="quiet" to={item.href}>Open</Link>
                 {item.kind === 'session' && item.sessionId ? <button type="button" className="quiet" onClick={() => patchSession(item.sessionId!, { status: 'confirmed' })}>Confirm</button> : null}
                 {item.kind === 'renewal' && item.packageId ? <button type="button" className="quiet" onClick={() => api(`/api/ui/renewals/${item.packageId}/draft`, { method: 'POST' }).then(load)}>Queue renewal text</button> : null}
+                {item.kind === 'notes' && item.sessionId ? <button type="button" className="solid" onClick={() => setNotesFor({ id: item.sessionId!, first: (item.clientName ?? 'them').split(' ')[0] })}>Add notes</button> : null}
                 <button type="button" className="quiet" onClick={() => mark(item.key, 'handled')}>Handled</button>
                 <button type="button" className="quiet" onClick={() => mark(item.key, 'snooze')}>Snooze</button>
                 <button type="button" className="quiet" onClick={() => mark(item.key, 'dismiss')}>Dismiss</button>
@@ -210,7 +258,7 @@ export function Today({ name }: { name: string }) {
               {data.timeline.map((item) => (
                 <li className="time-item" key={item.id}>
                   <strong>{item.time}</strong> {item.name}
-                  <p className="muted">{item.type} · {item.status}{item.location ? ` · ${item.location}` : ''}</p>
+                  <p className="muted">{item.type} · {item.status}{item.location ? <> · <DirectionsLink location={item.location} /></> : null}</p>
                 </li>
               ))}
             </ol>
@@ -266,7 +314,7 @@ export function Today({ name }: { name: string }) {
                 <article className="confirm-row" key={row.id}>
                   <div><strong>{row.name}</strong><p className="muted">{row.when} · {row.status}</p></div>
                   <div className="action-row">
-                    <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'completed' })}>Complete</button>
+                    <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'completed' }, row.name.split(' ')[0])}>Complete</button>
                     <button type="button" className="quiet" onClick={() => patchSession(row.id, { status: 'canceled' })}>Cancel</button>
                   </div>
                 </article>
@@ -285,12 +333,26 @@ export function Today({ name }: { name: string }) {
                     <Link className="quiet" to={`/clients/${row.clientId}`}>Open client</Link>
                     <button type="button" className="solid" onClick={() => api(`/api/ui/renewals/${row.packageId}/draft`, { method: 'POST' }).then(load)}>Queue renewal text</button>
                   </div>
+                  {row.left <= 0 ? (
+                    <form className="grid" onSubmit={(event) => {
+                      event.preventDefault()
+                      const form = renewForm[row.packageId] ?? { sessions: '', price: '', travel: '' }
+                      api(`/api/ui/renewals/${row.packageId}/confirm`, { method: 'POST', body: JSON.stringify({ sessions: Number(form.sessions), priceCents: form.price ? Math.round(Number(form.price) * 100) : null, travelFeeCents: form.travel ? Math.round(Number(form.travel) * 100) : 0 }) }).then(load)
+                    }}>
+                      <p>Did {row.name} renew? Sessions / price / travel fee</p>
+                      <input className="field" type="number" min="1" placeholder="Sessions" value={renewForm[row.packageId]?.sessions ?? ''} onChange={(event) => setRenewForm({ ...renewForm, [row.packageId]: { sessions: event.target.value, price: renewForm[row.packageId]?.price ?? '', travel: renewForm[row.packageId]?.travel ?? '' } })} />
+                      <input className="field" type="number" min="0" placeholder="Price $" value={renewForm[row.packageId]?.price ?? ''} onChange={(event) => setRenewForm({ ...renewForm, [row.packageId]: { sessions: renewForm[row.packageId]?.sessions ?? '', price: event.target.value, travel: renewForm[row.packageId]?.travel ?? '' } })} />
+                      <input className="field" type="number" min="0" placeholder="Travel fee $" value={renewForm[row.packageId]?.travel ?? ''} onChange={(event) => setRenewForm({ ...renewForm, [row.packageId]: { sessions: renewForm[row.packageId]?.sessions ?? '', price: renewForm[row.packageId]?.price ?? '', travel: event.target.value } })} />
+                      <button className="solid" type="submit">Save renewal</button>
+                    </form>
+                  ) : null}
                 </article>
               )) : <p className="muted">No packages are close to renewal.</p>}
             </div>
           ) : null}
         </Drawer>
       ) : null}
+      {notesFor ? <SessionNotes sessionId={notesFor.id} firstName={notesFor.first} onClose={() => setNotesFor(null)} onSaved={() => { setNotesFor(null); load() }} /> : null}
     </section>
   )
 }

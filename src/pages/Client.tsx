@@ -5,9 +5,11 @@ import { dayLabel, prettyPhone } from '../lib/present'
 import { leftCount, packageStatus, progressPct, remainingLabel, sessionBalance } from '../lib/sessions'
 import { Drawer } from '../components/Drawer'
 import { DocumentList } from '../components/DocumentList'
+import { DirectionsLink } from '../components/DirectionsLink'
+import { SessionNotes } from '../components/SessionNotes'
 
 type Pack = { id: string; sessionType: string; sessionsPurchased: number; sessionsUsed: number; left: number; priceCents: number | null; travelFeeCents?: number; renewalStatus: string; notes: string | null; purchasedOn: string | null }
-type Session = { id: string; startsAt: string; sessionType: string; status: string; location: string | null; nonclinicalNote: string | null; packageId: string | null; travelFeeCents: number }
+type Session = { id: string; startsAt: string; sessionType: string; status: string; location: string | null; nonclinicalNote: string | null; packageId: string | null; travelFeeCents: number; notesSubmittedAt?: string | null; notesFocusTag?: string | null; notesDelivery?: string | null }
 type Payment = { id: string; label: string; amountCents: number; paidCents: number; owedCents: number; method: string | null; paidOn: string | null; note: string | null }
 type Detail = {
   client: { id: string; name: string; phone: string | null; email: string | null; address: string | null; status: string; clientType: string; billingMode: string; statusSummary: string | null }
@@ -68,6 +70,7 @@ export function ClientPage() {
   const [openArchive, setOpenArchive] = useState<string | null>(null)
   const [filter, setFilter] = useState('all')
   const [drawer, setDrawer] = useState<DrawerName>(null)
+  const [notesFor, setNotesFor] = useState<{ id: string; first: string } | null>(null)
   const [message, setMessage] = useState('')
   const load = () => api<Detail>(`/api/ui/clients/${id}`).then(setData)
   useEffect(() => { load() }, [id])
@@ -87,8 +90,9 @@ export function ClientPage() {
   const primary = active[0]
   const primaryBalance = primary ? sessionBalance(primary.sessionsPurchased, primary.sessionsUsed) : null
   async function save(path: string, body: Record<string, unknown>, next?: DrawerName) {
-    await api(path, { method: path.includes('/notes') || path.endsWith('/draft') || path === '/api/ui/packages' || path === '/api/ui/sessions' || path === '/api/ui/payments' ? 'POST' : 'PATCH', body: JSON.stringify(body) })
+    const result = await api<{ id?: string }>(path, { method: path.includes('/notes') || path.endsWith('/draft') || path === '/api/ui/packages' || path === '/api/ui/sessions' || path === '/api/ui/payments' ? 'POST' : 'PATCH', body: JSON.stringify(body) })
     setDrawer(next ?? null)
+    if (path === '/api/ui/sessions' && body.status === 'completed' && result.id) setNotesFor({ id: result.id, first: data?.client.name.split(' ')[0] ?? 'them' })
     load()
   }
   return (
@@ -99,7 +103,7 @@ export function ClientPage() {
         <span className={`chip ${perSession ? 'hold' : 'active'}`}>{perSession ? 'Per session' : 'Package'}</span>
         {data.client.status === 'inactive' ? <span className="chip inactive">Inactive</span> : null}
       </p>
-      <p className="muted">{[data.client.phone ? prettyPhone(data.client.phone) : null, data.client.email, data.client.address].filter(Boolean).join(' · ')}</p>
+      <p className="muted">{[data.client.phone ? prettyPhone(data.client.phone) : null, data.client.email].filter(Boolean).join(' · ')}{data.client.address ? <>{data.client.phone || data.client.email ? ' · ' : ''}<DirectionsLink location={data.client.address} /></> : null}</p>
       {data.client.statusSummary ? <p>{data.client.statusSummary}</p> : null}
       <p className="muted">Rates on file: {money(data.rates.initial_cents ?? 0)} / {data.rates.initial_minutes ?? 0} min, then {money(data.rates.session_cents ?? 0)} / {data.rates.session_minutes ?? 0} min.</p>
       <div className="action-row">
@@ -227,10 +231,12 @@ export function ClientPage() {
               <article className="session-row" key={item.id}>
                 <div>
                   <strong>{when(item.startsAt)}</strong>
-                  <p className="muted">{item.sessionType}{item.location ? ` · ${item.location}` : ''}{item.nonclinicalNote ? ` · ${item.nonclinicalNote}` : ''}</p>
+                  <p className="muted">{item.sessionType}{item.location ? <> · <DirectionsLink location={item.location} /></> : null}{item.notesFocusTag ? ` · ${item.notesFocusTag}` : ''}{item.notesSubmittedAt ? ' · notes submitted' : item.notesDelivery === 'failed' ? ' · notes not delivered' : ''}{item.nonclinicalNote ? ` · ${item.nonclinicalNote}` : ''}</p>
                 </div>
                 <div className="session-row-meta">
                   <span className={`chip ${item.status === 'completed' ? 'active' : item.status === 'canceled' || item.status === 'cancelled' || item.status === 'no_show' ? 'inactive' : 'hold'}`}>{labelStatus(item.status)}</span>
+                  {item.status !== 'completed' ? <button type="button" className="quiet" onClick={() => api(`/api/ui/sessions/${item.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'completed' }) }).then(() => { setNotesFor({ id: item.id, first: data.client.name.split(' ')[0] }); load() })}>Complete</button> : null}
+                  {item.status === 'completed' && !item.notesSubmittedAt ? <button type="button" className="quiet" onClick={() => setNotesFor({ id: item.id, first: data.client.name.split(' ')[0] })}>Add notes</button> : null}
                   {item.travelFeeCents ? <span className="muted">Travel {money(item.travelFeeCents)}</span> : null}
                 </div>
               </article>
@@ -300,7 +306,6 @@ export function ClientPage() {
               travelFeeCents: dollars(form.get('travel')),
               packageId: packageId || undefined,
               rateCents: perSession ? dollars(form.get('rate')) : undefined,
-              note: form.get('note'),
               sessionType: data.client.clientType === 'training' ? 'training' : 'recovery',
             })
           }}>
@@ -310,7 +315,6 @@ export function ClientPage() {
             <label>Travel fee $<input className="field" name="travel" type="number" min="0" step="1" /></label>
             <label>Package<select className="field" name="packageId" defaultValue=""><option value="">None</option>{active.map((item) => <option key={item.id} value={item.id}>{item.sessionType} · {leftCount(item.sessionsPurchased, item.sessionsUsed)} left</option>)}</select></label>
             {perSession ? <label>Per-session rate $<input className="field" name="rate" type="number" min="0" step="1" defaultValue={(data.rates.session_cents ?? 0) / 100} /></label> : null}
-            <label>Notes<textarea className="field" name="note" /></label>
             <button className="solid" type="submit">Save session</button>
           </form>
         </Drawer>
@@ -354,6 +358,7 @@ export function ClientPage() {
           </form>
         </Drawer>
       ) : null}
+      {notesFor ? <SessionNotes sessionId={notesFor.id} firstName={notesFor.first} onClose={() => setNotesFor(null)} onSaved={() => { setNotesFor(null); load() }} /> : null}
     </section>
   )
 }

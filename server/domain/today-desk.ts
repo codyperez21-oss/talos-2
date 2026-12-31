@@ -1,12 +1,13 @@
 import { and, eq } from 'drizzle-orm'
 import { DateTime } from 'luxon'
 import type { Db } from '../db.ts'
-import { id, sha256Hex } from '../lib.ts'
+import { civilDate, id, sha256Hex } from '../lib.ts'
 import { businesses, clients, deskStates, packages, practiceSessions, tenants, textDrafts, watchItems } from '../schema.ts'
 import { clinicBook } from './clinic-orders.ts'
 import { loadQueue } from './queue.ts'
 import { practiceRevenue } from './practice-revenue.ts'
 import { outreachBusiness } from './revenue.ts'
+import { etDate } from './session-texts.ts'
 
 const OPEN = new Set(['scheduled', 'confirmed'])
 
@@ -30,31 +31,51 @@ export async function setDeskState(db: Db, tenantId: string, itemKey: string, ac
   return { ok: true as const }
 }
 
+function sessionCard(row: typeof practiceSessions.$inferSelect, names: Map<string, string>, zone: string) {
+  return {
+    id: row.id,
+    clientId: row.clientId,
+    name: names.get(row.clientId) ?? 'Session',
+    startsAt: row.startsAt.toISOString(),
+    when: DateTime.fromJSDate(row.startsAt, { zone }).toFormat('ccc h:mm a'),
+    sessionType: row.sessionType,
+    status: row.status,
+    location: row.location,
+    confirmationReply: row.confirmationReply,
+    confirmationRescheduleNote: row.confirmationRescheduleNote,
+    past: row.startsAt.getTime() < Date.now(),
+  }
+}
+
 export async function todayDesk(db: Db, tenantId: string, now = new Date()) {
   const practice = await practiceOf(db, tenantId)
   const tenant = (await db.select().from(tenants).where(eq(tenants.id, tenantId)))[0]
   const zone = tenant?.timezone ?? 'America/New_York'
   const hidden = await hiddenKeys(db, tenantId, now)
   const queue = await loadQueue(db, tenantId, now)
-  const names = new Map((await db.select().from(clients).where(eq(clients.tenantId, tenantId))).map((row) => [row.id, row.name]))
+  const clientRows = await db.select().from(clients).where(eq(clients.tenantId, tenantId))
+  const names = new Map(clientRows.map((row) => [row.id, row.name]))
+  const phones = new Map(clientRows.map((row) => [row.id, row.phone]))
   const sessions = practice
     ? await db.select().from(practiceSessions).where(and(eq(practiceSessions.tenantId, tenantId), eq(practiceSessions.businessId, practice.id)))
     : []
   const packs = practice
     ? await db.select().from(packages).where(and(eq(packages.tenantId, tenantId), eq(packages.businessId, practice.id)))
     : []
+  const drafts = await db.select().from(textDrafts).where(eq(textDrafts.tenantId, tenantId))
+  const today = civilDate(now, zone)
+  const yesterday = DateTime.fromJSDate(now, { zone }).minus({ days: 1 }).toISODate() ?? ''
+  const tomorrow = DateTime.fromJSDate(now, { zone }).plus({ days: 1 }).toISODate() ?? ''
   const confirmations = sessions
     .filter((row) => row.status === 'scheduled' && row.startsAt.getTime() >= now.getTime() - 6 * 3600000)
     .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())
+    .map((row) => sessionCard(row, names, zone))
+  const completions = sessions
+    .filter((row) => OPEN.has(row.status) && row.startsAt.getTime() < now.getTime())
+    .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())
     .map((row) => ({
-      id: row.id,
-      clientId: row.clientId,
-      name: names.get(row.clientId) ?? 'Session',
-      startsAt: row.startsAt.toISOString(),
-      when: DateTime.fromJSDate(row.startsAt, { zone }).toFormat('ccc h:mm a'),
-      sessionType: row.sessionType,
-      status: row.status,
-      location: row.location,
+      ...sessionCard(row, names, zone),
+      title: `Did ${names.get(row.clientId) ?? 'the client'}'s ${DateTime.fromJSDate(row.startsAt, { zone }).toFormat('h:mm a')} session happen?`,
     }))
   const renewals = packs
     .filter((row) => row.renewalStatus === 'active' && row.sessionsPurchased - row.sessionsUsed <= 2)
@@ -66,6 +87,55 @@ export async function todayDesk(db: Db, tenantId: string, now = new Date()) {
       purchased: row.sessionsPurchased,
       sessionType: row.sessionType,
     }))
+  const renewalDue = renewals.filter((row) => row.left <= 0)
+  const missingNotes = sessions
+    .filter((row) => row.status === 'completed' && !row.notesSubmittedAt && (row.notesDelivery === 'pending' || row.notesDelivery === 'failed'))
+    .map((row) => ({
+      key: `notes:${row.id}`,
+      title: `Notes missing for ${names.get(row.clientId) ?? 'Client'}, ${etDate(row.startsAt, zone)}`,
+      detail: `${practice?.name ?? 'RVLTN Performance'} · ${row.sessionType}`,
+      href: `/clients/${row.clientId}`,
+      kind: 'notes' as const,
+      sessionId: row.id,
+      clientId: row.clientId,
+      clientName: names.get(row.clientId) ?? 'Client',
+    }))
+  const noPhoneDayAfter = sessions
+    .filter((row) => row.status === 'completed' && etDate(row.startsAt, zone) === yesterday && !phones.get(row.clientId))
+    .map((row) => ({
+      key: `nophone-dayafter:${row.id}`,
+      title: `${names.get(row.clientId) ?? 'Client'} has no phone for the day-after check-in`,
+      detail: practice?.name ?? 'RVLTN Performance',
+      href: `/clients/${row.clientId}`,
+      kind: 'nophone' as const,
+      clientId: row.clientId,
+    }))
+  const noPhoneConfirm = sessions
+    .filter((row) => OPEN.has(row.status) && (etDate(row.startsAt, zone) === tomorrow || etDate(row.startsAt, zone) === today) && !phones.get(row.clientId))
+    .map((row) => ({
+      key: `nophone-confirm:${row.id}`,
+      title: `${names.get(row.clientId) ?? 'Client'} has no phone for the confirmation text`,
+      detail: practice?.name ?? 'RVLTN Performance',
+      href: `/clients/${row.clientId}`,
+      kind: 'nophone' as const,
+      clientId: row.clientId,
+    }))
+  const followUps = sessions.flatMap((row) => {
+    const draft = drafts.find((item) => item.draftKey === `confirm-${row.id}`)
+    if (!draft) return []
+    const changed = row.status === 'canceled' || row.status === 'no_show'
+    if (!changed) return []
+    if (draft.status === 'pending' || draft.status === 'withdrawn') return []
+    return [{
+      key: `confirm-follow:${row.id}`,
+      title: `${names.get(row.clientId) ?? 'Client'}'s confirmation needs a follow-up`,
+      detail: 'The session changed after the confirmation text was approved or sent.',
+      href: `/clients/${row.clientId}`,
+      kind: 'followup' as const,
+      clientId: row.clientId,
+      sessionId: row.id,
+    }]
+  })
   const focus = [
     ...queue.cards.slice(0, 6).map((card) => ({
       key: `approval:${card.id}`,
@@ -84,19 +154,20 @@ export async function todayDesk(db: Db, tenantId: string, now = new Date()) {
     })),
     ...renewals.map((row) => ({
       key: `renewal:${row.packageId}`,
-      title: `${row.name} has ${row.left} session${row.left === 1 ? '' : 's'} left`,
+      title: row.left <= 0 ? `Did ${row.name} renew?` : `${row.name} has ${row.left} session${row.left === 1 ? '' : 's'} left`,
       detail: `${practice?.name ?? 'RVLTN Performance'} · ${row.sessionType} package`,
       href: `/clients/${row.clientId}`,
       kind: 'renewal' as const,
       clientId: row.clientId,
       packageId: row.packageId,
     })),
+    ...missingNotes,
+    ...noPhoneDayAfter,
+    ...noPhoneConfirm,
+    ...followUps,
   ]
   const outreach = await outreachBusiness(db, tenantId)
   const replete = outreach ? await clinicBook(db, tenantId, outreach.id, now) : null
-  const watchRows = outreach
-    ? await db.select().from(watchItems).where(and(eq(watchItems.tenantId, tenantId), eq(watchItems.businessId, outreach.id)))
-    : []
   const clinicFocus = (replete?.clinics ?? []).flatMap((clinic) => {
     if (clinic.status !== 'active') return []
     const age = clinic.lastTouchAt ? Math.floor((now.getTime() - clinic.lastTouchAt.getTime()) / 86400000) : null
@@ -109,6 +180,9 @@ export async function todayDesk(db: Db, tenantId: string, now = new Date()) {
       kind: 'clinic' as const,
     }]
   })
+  const watchRows = outreach
+    ? await db.select().from(watchItems).where(and(eq(watchItems.tenantId, tenantId), eq(watchItems.businessId, outreach.id)))
+    : []
   const watchFocus = watchRows.slice(0, 4).map((row) => ({
     key: `watch-item:${row.id}`,
     title: row.title,
@@ -126,6 +200,7 @@ export async function todayDesk(db: Db, tenantId: string, now = new Date()) {
   return {
     practiceName: practice?.name ?? 'RVLTN Performance',
     confirmations: confirmations.filter((row) => !hidden.has(`session:${row.id}`)),
+    completions: completions.filter((row) => !hidden.has(`complete:${row.id}`)),
     focus: visibleFocus,
     cards: {
       revenueCents: rvltn?.salesCents ?? 0,
@@ -163,6 +238,7 @@ export async function todayDesk(db: Db, tenantId: string, now = new Date()) {
       recent: sessions.filter((row) => row.status === 'completed' || row.status === 'canceled' || row.status === 'no_show').sort((a, b) => b.startsAt.getTime() - a.startsAt.getTime()).slice(0, 8).map((row) => sessionView(row, names, zone)),
     },
     renewals,
+    renewalDue,
   }
 }
 
@@ -175,6 +251,7 @@ function sessionView(row: typeof practiceSessions.$inferSelect, names: Map<strin
     when: DateTime.fromJSDate(row.startsAt, { zone }).toFormat('ccc, LLL d · h:mm a'),
     sessionType: row.sessionType,
     status: row.status,
+    location: row.location,
   }
 }
 
@@ -193,4 +270,25 @@ export async function queueRenewalDraft(db: Db, tenantId: string, packageId: str
     expiresAt: new Date(Date.now() + 7 * 86400000), testMode: false,
   })
   return { ok: true as const, id: draftKey }
+}
+
+export async function confirmRenewal(db: Db, tenantId: string, packageId: string, input: { sessions?: unknown; priceCents?: unknown; travelFeeCents?: unknown }, now = new Date()) {
+  const pack = (await db.select().from(packages).where(and(eq(packages.id, packageId), eq(packages.tenantId, tenantId))))[0]
+  if (!pack) return { ok: false as const, error: 'not_found' }
+  const sessions = Number(input.sessions)
+  if (!Number.isInteger(sessions) || sessions < 1) return { ok: false as const, error: 'bad_sessions' }
+  const price = input.priceCents == null || input.priceCents === '' ? null : Number(input.priceCents)
+  if (price != null && (!Number.isFinite(price) || price < 0)) return { ok: false as const, error: 'bad_price' }
+  const travel = Number(input.travelFeeCents ?? 0)
+  const tenant = (await db.select().from(tenants).where(eq(tenants.id, tenantId)))[0]
+  const zone = tenant?.timezone ?? 'America/New_York'
+  await db.update(packages).set({ renewalStatus: 'archived' }).where(eq(packages.id, pack.id))
+  const nextId = id()
+  await db.insert(packages).values({
+    id: nextId, tenantId, businessId: pack.businessId, clientId: pack.clientId,
+    sessionType: pack.sessionType, sessionsPurchased: sessions, sessionsUsed: 0,
+    priceCents: price == null ? null : Math.round(price), travelFeeCents: Number.isInteger(travel) && travel > 0 ? travel : 0,
+    purchasedOn: civilDate(now, zone), renewalStatus: 'active',
+  })
+  return { ok: true as const, id: nextId }
 }

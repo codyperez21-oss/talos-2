@@ -7,7 +7,7 @@ import { decide } from './approvals.ts'
 import { audit, recordDecision } from './records.ts'
 import { recordClinicSendDecision } from './legacy-outreach.ts'
 
-const ACTIONS = new Set(['approve', 'hold', 'skip', 'won', 'lost', 'dnc', 'note'])
+const ACTIONS = new Set(['approve', 'hold', 'skip', 'won', 'lost', 'dnc', 'note', 'call_ready', 'mark_call_ready'])
 
 function cleanNote(note: unknown, max = 280): { value: string | null; error?: string } {
   if (note == null || note === '') return { value: null }
@@ -105,7 +105,7 @@ export async function actOnLead(
     return { ok: true as const, recorded: true, decision_id: decisionId }
   }
 
-  const mapped = input.action === 'won' ? 'mark_won' : input.action === 'lost' ? 'mark_lost' : input.action === 'dnc' ? 'do_not_contact' : input.action
+  const mapped = input.action === 'won' ? 'mark_won' : input.action === 'lost' ? 'mark_lost' : input.action === 'dnc' ? 'do_not_contact' : input.action === 'call_ready' || input.action === 'mark_call_ready' ? 'mark_call_ready' : input.action
   const result = await decide(db, {
     tenantId: input.tenantId,
     userId: input.userId,

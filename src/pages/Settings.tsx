@@ -5,7 +5,7 @@ import { playTone, setSoundEnabled, soundEnabled } from '../lib/sound'
 
 type SettingsData = {
   tenant: { productName: string; tagline: string; timezone: string; quietStart: number; quietEnd: number; undoMs: number }
-  businesses: { id: string; name: string; deityName: string; glyph: string; hue: number; kind: string; config: Record<string, number | string | undefined> }[]
+  businesses: { id: string; name: string; deityName: string; glyph: string; hue: number; kind: string; config: { initial_cents?: number; initial_minutes?: number; session_cents?: number; session_minutes?: number; auto_send_day_before?: boolean } }[]
   bots: { id: string; slug: string; name: string }[]
   keys: { id: string; label: string; prefix: string; revoked: boolean }[]
   secrets: Record<string, boolean>
@@ -54,7 +54,7 @@ export function Settings() {
       body: JSON.stringify({
         tenant: { productName: form.get('productName'), tagline: form.get('tagline'), quietStart: Number(form.get('quietStart')), quietEnd: Number(form.get('quietEnd')) },
         secrets,
-        businesses: practice ? [{ id: practice.id, config: { ...practice.config, initial_cents: Number(form.get('initial')) * 100, session_cents: Number(form.get('session')) * 100, initial_minutes: Number(form.get('initialMinutes')), session_minutes: Number(form.get('sessionMinutes')) } }] : [],
+        businesses: practice ? [{ id: practice.id, config: { ...practice.config, initial_cents: Number(form.get('initial')) * 100, session_cents: Number(form.get('session')) * 100, initial_minutes: Number(form.get('initialMinutes')), session_minutes: Number(form.get('sessionMinutes')), auto_send_day_before: form.get('autoSendDayBefore') === 'on' } }] : [],
       }),
     })
     load()
@@ -87,6 +87,11 @@ export function Settings() {
         <label>Webhook signing key<input className="field" name="sms_signing_key" type="password" placeholder={data.secrets.sms_signing_key ? 'Saved' : 'Not set'} autoComplete="new-password" disabled={demo} /></label>
         <label>Coordinator wake URL<input className="field" name="hermes_webhook_url" placeholder={data.secrets.hermes_webhook_url ? 'Saved' : 'Not set'} autoComplete="off" disabled={demo} /></label>
         <label>Coordinator wake secret<input className="field" name="hermes_webhook_secret" type="password" placeholder={data.secrets.hermes_webhook_secret ? 'Saved' : 'Not set'} autoComplete="new-password" disabled={demo} /></label>
+        <label className="check-row">
+          <input name="autoSendDayBefore" type="checkbox" defaultChecked={practice?.config.auto_send_day_before !== false} />
+          Auto-send day-before confirmations
+        </label>
+        <p className="muted">On by default. Day-before confirmations send automatically between 8 AM and 9 PM ET. Turn this off to keep them as drafts. Day-after check-ins always wait for approval.</p>
         <button className="solid" type="submit">Save</button>
       </form>
       <div className="meander" />

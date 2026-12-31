@@ -79,6 +79,17 @@ export function loadRememberedDevicesSql(): string {
   throw new Error('Missing remembered devices migration')
 }
 
+export function loadParityGapsSql(): string {
+  const candidates = [
+    fileURLToPath(new URL('./migrations/0009_parity_gaps.sql', import.meta.url)),
+    'server/migrations/0009_parity_gaps.sql',
+  ]
+  for (const path of candidates) {
+    if (existsSync(path)) return readFileSync(path, 'utf8')
+  }
+  throw new Error('Missing parity gaps migration')
+}
+
 export function splitSql(sqlText: string): string[] {
   return sqlText
     .split(/--> statement-breakpoint/g)

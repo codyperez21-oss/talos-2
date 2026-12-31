@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../lib/api'
 import { Drawer } from '../components/Drawer'
 import { StatusFlag } from '../components/StatusFlag'
+import { HoldConfirm } from '../components/HoldConfirm'
 
 const STAGES = ['cold', 'contacted', 'replied', 'warm', 'reopened', 'hot_opportunity', 'call_ready', 'won', 'lost', 'bounced', 'do_not_contact']
 const FILTERS = [
@@ -28,10 +29,23 @@ type Lead = {
 }
 type Draft = { id: string; leadId: string; subject: string | null; status: string; hash: string; firstLine: string | null; text: string; failureReason: string | null }
 type Batch = { id: string; label: string; status: string; drafts: Draft[] }
+type RecentBatch = {
+  id: string
+  label: string
+  status: string
+  decidedAt: string | null
+  approved: number
+  sent: number
+  failed: number
+  sentBack: number
+  removed: number
+  problems: { leadId: string; practiceName: string; reason: string }[]
+}
 type Payload = {
   business?: { id: string; name: string }
   leads: Lead[]
   batches: Batch[]
+  recentBatches?: RecentBatch[]
   blocked: { id: string; email: string; reason: string | null }[]
 }
 type Detail = {
@@ -193,6 +207,21 @@ export function Outreach() {
         </article>
       ))}
 
+      <h3>Recent batches</h3>
+      {(data.recentBatches ?? []).length ? (data.recentBatches ?? []).map((batch) => (
+        <article className="card" key={batch.id}>
+          <div className="row">
+            <strong>{batch.label || 'Batch'}</strong>
+            <span className="chip">{batch.status.replaceAll('_', ' ')}</span>
+          </div>
+          <p className="muted">{batch.decidedAt ? new Date(batch.decidedAt).toLocaleString() : 'Decided'}</p>
+          <p>Approved {batch.approved} · sent {batch.sent} · failed {batch.failed} · sent back {batch.sentBack} · removed {batch.removed}</p>
+          {batch.problems.map((problem) => (
+            <p className="muted" key={`${batch.id}:${problem.leadId}`}>{problem.practiceName}: {problem.reason.replaceAll('_', ' ')}</p>
+          ))}
+        </article>
+      )) : <p className="muted">No decided batches yet.</p>}
+
       <h3>Blocked addresses</h3>
       {data.blocked.map((row) => (
         <div className="row" key={row.id}>
@@ -229,9 +258,10 @@ export function Outreach() {
             <button type="button" className="quiet" onClick={() => act('hold')}>Hold</button>
             <button type="button" className="quiet" onClick={() => act('hold', { note: note.startsWith('REDRAFT:') ? note : `REDRAFT: ${note || 'Please rewrite this.'}` })}>Hold for redraft</button>
             <button type="button" className="quiet" onClick={() => act('skip')}>Skip</button>
-            <button type="button" className="quiet" onClick={() => act('won')}>Mark won</button>
-            <button type="button" className="quiet" onClick={() => act('lost')}>Mark lost</button>
-            <button type="button" className="quiet" onClick={() => act('dnc')}>Mark DNC</button>
+            <button type="button" className="quiet" onClick={() => act('call_ready')}>Call ready</button>
+            <HoldConfirm label="Mark won" onConfirm={() => act('won')} />
+            <HoldConfirm label="Mark lost" onConfirm={() => act('lost')} />
+            <HoldConfirm label="Mark DNC" onConfirm={() => act('dnc')} />
             <button type="button" className="quiet" onClick={() => act('note')}>Add note</button>
           </div>
           {detail.lead.status === 'bounced' ? (

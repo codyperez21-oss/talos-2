@@ -1,8 +1,10 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { api } from '../lib/api'
 import { Drawer } from '../components/Drawer'
+import { DirectionsLink } from '../components/DirectionsLink'
+import { SessionNotes } from '../components/SessionNotes'
 
-type Event = { id: string; clientId?: string; name: string; startsAt?: string; startAt?: string; sessionType: string | null; status: string; location: string | null; note?: string | null }
+type Event = { id: string; clientId?: string; name: string; startsAt?: string; startAt?: string; sessionType: string | null; status: string; location: string | null; note?: string | null; notesSubmittedAt?: string | null }
 type Payload = { sessions: Event[]; proposals: Event[] }
 type Person = { id: string; name: string }
 
@@ -32,6 +34,7 @@ export function CalendarPage() {
   const [people, setPeople] = useState<Person[]>([])
   const [selected, setSelected] = useState<Event | null>(null)
   const [adding, setAdding] = useState(false)
+  const [notesFor, setNotesFor] = useState<{ id: string; first: string } | null>(null)
   const load = (start: Date) => {
     const end = addDays(start, 7)
     api<Payload>(`/api/ui/calendar?from=${start.toISOString()}&to=${end.toISOString()}`).then(setData)
@@ -46,11 +49,15 @@ export function CalendarPage() {
     event.preventDefault()
     if (!selected) return
     const form = new FormData(event.currentTarget)
+    const status = String(form.get('status'))
     await api(`/api/ui/sessions/${selected.id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ status: form.get('status'), note: form.get('note'), startsAt: new Date(String(form.get('when'))).toISOString() }),
+      body: JSON.stringify({ status, startsAt: new Date(String(form.get('when'))).toISOString() }),
     })
+    const first = selected.name.split(' ')[0]
+    const sessionId = selected.id
     setSelected(null)
+    if (status === 'completed') setNotesFor({ id: sessionId, first })
     load(weekStart)
   }
   async function addSession(event: FormEvent<HTMLFormElement>) {
@@ -63,7 +70,6 @@ export function CalendarPage() {
         startsAt: new Date(String(form.get('when'))).toISOString(),
         status: form.get('status'),
         location: form.get('location'),
-        note: form.get('note'),
       }),
     })
     setAdding(false)
@@ -86,7 +92,7 @@ export function CalendarPage() {
           <article className="card day" key={day.toISOString()}>
             <strong>{day.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' })}</strong>
             {data.sessions.filter((item) => onDay(day, item)).map((item) => (
-              <p key={item.id}><button type="button" className="session-hit" onClick={() => setSelected(item)}>{item.name}<br /><span className="muted">{labelStatus(item.status)}</span></button></p>
+              <p key={item.id}><button type="button" className="session-hit" onClick={() => setSelected(item)}>{item.name}<br /><span className="muted">{labelStatus(item.status)}</span></button>{item.location ? <><br /><DirectionsLink location={item.location} /></> : null}</p>
             ))}
             {data.proposals.filter((item) => onDay(day, item)).map((item) => <p key={item.id}>{item.name}<br /><span className="muted">proposal</span></p>)}
           </article>
@@ -103,7 +109,7 @@ export function CalendarPage() {
               <option value="canceled">Canceled</option>
               <option value="no_show">No-show</option>
             </select></label>
-            <label>Note<textarea className="field" name="note" defaultValue={selected.note ?? ''} /></label>
+            {selected.status === 'completed' && !selected.notesSubmittedAt ? <button type="button" className="quiet" onClick={() => setNotesFor({ id: selected.id, first: selected.name.split(' ')[0] })}>Add session notes</button> : null}
             <button className="solid" type="submit">Update session</button>
           </form>
         </Drawer>
@@ -115,11 +121,11 @@ export function CalendarPage() {
             <label>When<input className="field" name="when" type="datetime-local" required /></label>
             <label>Status<select className="field" name="status" defaultValue="scheduled"><option value="scheduled">Scheduled</option><option value="confirmed">Confirmed</option><option value="completed">Completed</option><option value="canceled">Canceled</option><option value="no_show">No-show</option></select></label>
             <label>Location<input className="field" name="location" /></label>
-            <label>Note<textarea className="field" name="note" /></label>
             <button className="solid" type="submit">Save session</button>
           </form>
         </Drawer>
       ) : null}
+      {notesFor ? <SessionNotes sessionId={notesFor.id} firstName={notesFor.first} onClose={() => setNotesFor(null)} onSaved={() => { setNotesFor(null); load(weekStart) }} /> : null}
     </section>
   )
 }

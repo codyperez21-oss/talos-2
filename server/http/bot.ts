@@ -12,6 +12,7 @@ import { apiKeys, botMessages, bots, clients, leadEvents, leads, packages, pract
 import { getSecret } from '../domain/records.ts'
 import { parseAckBody } from '../domain/ingest-legacy.ts'
 import { materializeClinicDecisions, presentOutreachDecision } from '../domain/legacy-outreach.ts'
+import { recordNotesSubmitted } from '../domain/session-notes.ts'
 
 async function principal(db: Db, c: Context): Promise<Principal | 'limited' | null> {
   const header = c.req.header('x-ingest-key') || c.req.header('authorization')?.replace(/^Bearer\s+/i, '') || ''
@@ -85,7 +86,7 @@ function mountBot(app: Hono, getDb: () => Promise<Db>, paths: { ingest: string; 
     }
     const weekly = presented.filter((row) => row.kind === 'weekly_decision' || (Number(row.decision_id) >= 4_000_000_001 && Number(row.decision_id) < 5_000_000_001))
     const social = presented.filter((row) => row.kind === 'social_decision' || (Number(row.decision_id) >= 5_000_000_001 && Number(row.decision_id) < 6_000_000_001))
-    const rvltn = presented.filter((row) => String(row.kind).startsWith('approve_rvltn_') || row.kind === 'rvltn_text_result' || (Number(row.decision_id) >= 6_000_000_001 && Number(row.decision_id) < 7_000_000_001))
+    const rvltn = presented.filter((row) => String(row.kind).startsWith('approve_rvltn_') || row.kind === 'rvltn_text_result' || row.kind === 'rvltn_session_changed' || (Number(row.decision_id) >= 6_000_000_001 && Number(row.decision_id) < 7_000_000_001))
     const outreach = presented.filter((row) => outreachKinds.has(String(row.kind)) || Number(row.decision_id) >= 7_000_000_001)
     return c.json({
       weekly_decisions: weekly,
@@ -155,6 +156,17 @@ export function registerBotRoutes(app: Hono, getDb: () => Promise<Db>): void {
     const result = await ingest(db, who, { request_id: parsed.requestId ?? undefined, events: parsed.events })
     if ('error' in result && !('accepted' in result)) return c.json({ error: result.error }, 400)
     return c.json(result)
+  })
+
+  app.post('/api/v1/sessions/:id/notes-submitted', async (c) => {
+    const db = await getDb()
+    const who = await principal(db, c)
+    if (who === 'limited') return c.json({ error: 'rate_limited' }, 429)
+    if (!who) return c.json({ error: 'unauthorized' }, 401)
+    if (!who.coordinator) return c.json({ error: 'forbidden' }, 403)
+    const body = await c.req.json().catch(() => null) as { focus_tag?: unknown } | null
+    const result = await recordNotesSubmitted(db, who.tenantId, c.req.param('id'), body?.focus_tag ?? null)
+    return c.json(result, result.ok ? 200 : result.error === 'not_found' ? 404 : 400)
   })
 
   app.post('/api/v1/sms/webhook', async (c) => {

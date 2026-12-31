@@ -10,6 +10,9 @@ export type BusinessConfig = {
   checkin_template?: string
   review_line?: string
   phase?: string
+  auto_send_day_before?: boolean
+  last_day_after_run?: string
+  last_day_before_run?: string
 }
 
 export const tenants = pgTable('tenants', {
@@ -226,6 +229,12 @@ export const practiceSessions = pgTable('practice_sessions', {
   travelFeeCents: integer('travel_fee_cents').notNull().default(0),
   nonclinicalNote: text('nonclinical_note'),
   checkinDraft: text('checkin_draft'),
+  notesSubmittedAt: ts('notes_submitted_at'),
+  notesFocusTag: text('notes_focus_tag'),
+  notesDelivery: text('notes_delivery'),
+  confirmationReply: text('confirmation_reply'),
+  confirmationReplyAt: ts('confirmation_reply_at'),
+  confirmationRescheduleNote: text('confirmation_reschedule_note'),
   createdAt: ts('created_at').notNull().defaultNow(),
 }, (t) => [
   index('sessions_business_start').on(t.tenantId, t.businessId, t.startsAt),

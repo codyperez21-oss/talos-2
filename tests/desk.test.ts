@@ -113,7 +113,9 @@ describe('practice desk', () => {
       const queue = await (await app.request('/api/ui/approvals', { headers: authed })).json() as { cards: { detail: { draftText?: string } }[] }
       expect(queue.cards.some((card) => card.detail.draftText === 'See you Thursday.')).toBe(true)
       const week = await (await app.request('/api/ui/calendar?from=2026-12-20T00:00:00.000Z&to=2026-12-28T00:00:00.000Z', { headers: authed })).json() as { sessions: { id: string; note: string | null }[] }
-      expect(week.sessions.find((row) => row.id === sessionId)?.note).toBe('Did not arrive')
+      expect(week.sessions.find((row) => row.id === sessionId)?.note ?? null).toBeNull()
+      const stored = (await world.db.select().from(practiceSessions).where(eq(practiceSessions.id, sessionId)))[0]
+      expect(stored?.nonclinicalNote ?? null).toBeNull()
     } finally {
       await world.close()
     }
