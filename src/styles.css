@@ -646,9 +646,18 @@ html[data-lite="1"] .wheel { transform: none; }
 .order-stack { display: none; }
 .order-card { padding: 12px 0; border-top: 1px solid rgba(150, 220, 255, 0.12); }
 .order-card p { margin: 4px 0; }
+.client-stack { display: none; }
+.client-revenue-table { min-width: 640px; }
+.client-revenue-row { cursor: pointer; }
+.client-revenue-card { padding: 12px 0; border-top: 1px solid rgba(150, 220, 255, 0.12); }
+.client-revenue-hit { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; width: 100%; background: none; border: 0; color: inherit; text-align: left; padding: 0; }
+.client-rank { font-family: var(--mono); color: var(--faint); min-width: 1.5em; }
+.client-lines { margin: 8px 0 0; padding: 0; list-style: none; }
+.client-lines li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid rgba(150, 220, 255, 0.12); }
 @media (max-width: 860px) {
   .desktop-table { display: none; }
   .order-stack { display: block; }
+  .client-stack { display: block; }
 }
 .action-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .lead-hit { display: grid; gap: 2px; width: 100%; background: none; border: 0; color: inherit; text-align: left; padding: 8px 0; cursor: pointer; }

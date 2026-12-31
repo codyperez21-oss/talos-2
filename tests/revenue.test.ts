@@ -200,7 +200,8 @@ describe('RVLTN monthly sales', () => {
     expect(summary.travelCents).toBe(1800)
     expect(summary.salesCents).toBe(41800)
     expect(summary.collectedCents).toBe(40000)
-    expect(summary.salesCents).toBe(summary.packageSalesCents + summary.travelCents)
+    expect(summary.sessionSalesCents).toBe(0)
+    expect(summary.salesCents).toBe(summary.packageSalesCents + summary.sessionSalesCents + summary.travelCents)
   })
 
   it('matches production-like December 2026 sales of $1,125 and $0 travel', async () => {

@@ -22,6 +22,8 @@ export type RvltnSessionRow = {
   startsAt: Date
   status: string
   travelFeeCents: number
+  packageId?: string | null
+  sessionType?: string
 }
 
 export type RvltnPaymentRow = {
@@ -31,19 +33,58 @@ export type RvltnPaymentRow = {
   paidCents: number
   paidOn: string | null
   method?: string | null
+  amountCents?: number
+  packageId?: string | null
+  sessionId?: string | null
+  dueOn?: string | null
+  createdAt?: Date | null
+}
+
+export type RvltnClientInfo = {
+  id: string
+  name: string
+  clientType: string
+  billingMode: string
+}
+
+export type RvltnLineItem = {
+  id: string
+  on: string | null
+  kind: 'package' | 'session' | 'travel' | 'price_needed'
+  label: string
+  amountCents: number | null
+}
+
+export type RvltnClientSales = {
+  clientId: string
+  name: string
+  serviceType: string
+  billingMode: string
+  count: number
+  countLabel: 'packages' | 'sessions'
+  serviceCents: number
+  travelCents: number
+  salesCents: number
+  packages: number
+  sessions: number
+  priceNeededCount: number
+  lines: RvltnLineItem[]
 }
 
 export type RvltnSales = {
   packageSalesCents: number
+  sessionSalesCents: number
   travelCents: number
   salesCents: number
   collectedCents: number
   unknownPriceCount: number
+  priceNeededCount: number
   packageCount: number
   completedSessions: number
   packages: RvltnPackageRow[]
   sessions: RvltnSessionRow[]
   payments: RvltnPaymentRow[]
+  sessionCharges: RvltnPaymentRow[]
 }
 
 function zoneNow(now: Date, zone: string) {
@@ -73,9 +114,51 @@ function sessionCanceled(status: string): boolean {
   return status === 'canceled' || status === 'cancelled'
 }
 
+function createdDay(value: Date | null | undefined, zone: string): string | null {
+  if (!value) return null
+  return DateTime.fromJSDate(value, { zone: zone || 'America/New_York' }).toISODate()
+}
+
 export function parseRevenuePeriod(value: string | null | undefined): RevenuePeriod {
   if (value === 'last' || value === 'ytd' || value === 'this') return value
   return 'this'
+}
+
+export function paymentTiedToPackage(row: RvltnPaymentRow, sessionById: Map<string, RvltnSessionRow>): boolean {
+  if (row.packageId) return true
+  if (!row.sessionId) return false
+  return Boolean(sessionById.get(row.sessionId)?.packageId)
+}
+
+export function isSessionCharge(row: RvltnPaymentRow, billingByClient: Map<string, string>, sessionById: Map<string, RvltnSessionRow>): boolean {
+  if (paymentTiedToPackage(row, sessionById)) return false
+  if (row.sessionId) return true
+  return billingByClient.get(row.clientId) === 'per_session'
+}
+
+export function sessionChargeCents(row: RvltnPaymentRow): number {
+  if (typeof row.amountCents === 'number') return row.amountCents
+  return row.paidCents
+}
+
+export function sessionChargeDay(row: RvltnPaymentRow, sessionById: Map<string, RvltnSessionRow>, zone: string): string | null {
+  if (row.paidOn) return row.paidOn
+  if (row.dueOn) return row.dueOn
+  const session = row.sessionId ? sessionById.get(row.sessionId) : undefined
+  if (session && !sessionCanceled(session.status)) return sessionDay(session.startsAt, zone) || null
+  return createdDay(row.createdAt ?? null, zone)
+}
+
+function billingMap(clients: RvltnClientInfo[] | undefined): Map<string, string> {
+  return new Map((clients ?? []).map((row) => [row.id, row.billingMode]))
+}
+
+function serviceTypeOf(client: RvltnClientInfo | undefined, packs: RvltnPackageRow[], sessions: RvltnSessionRow[]): string {
+  if (client?.clientType === 'training' || client?.clientType === 'recovery') return client.clientType
+  const fromPack = packs.find((row) => row.sessionType === 'training' || row.sessionType === 'recovery')?.sessionType
+  if (fromPack) return fromPack
+  const fromSession = sessions.find((row) => row.sessionType === 'training' || row.sessionType === 'recovery')?.sessionType
+  return fromSession ?? 'recovery'
 }
 
 export function summarizeRvltnSales(input: {
@@ -87,24 +170,160 @@ export function summarizeRvltnSales(input: {
   packages: RvltnPackageRow[]
   sessions: RvltnSessionRow[]
   payments: RvltnPaymentRow[]
+  clients?: RvltnClientInfo[]
 }): RvltnSales {
   const periodPacks = input.packages.filter((row) => inPeriod(row.purchasedOn, input.period, input.current, input.previous, input.year))
   const periodSessions = input.sessions.filter((row) => !sessionCanceled(row.status) && inPeriod(sessionDay(row.startsAt, input.zone), input.period, input.current, input.previous, input.year))
   const periodPayments = input.payments.filter((row) => inPeriod(row.paidOn, input.period, input.current, input.previous, input.year))
+  const sessionById = new Map(input.sessions.map((row) => [row.id, row]))
+  const billingByClient = billingMap(input.clients)
+  const sessionCharges = input.payments.filter((row) => isSessionCharge(row, billingByClient, sessionById) && inPeriod(sessionChargeDay(row, sessionById, input.zone), input.period, input.current, input.previous, input.year))
   const packageSalesCents = periodPacks.reduce((sum, row) => sum + (row.priceCents ?? 0), 0)
+  const sessionSalesCents = sessionCharges.reduce((sum, row) => sum + sessionChargeCents(row), 0)
   const travelCents = periodPacks.reduce((sum, row) => sum + row.travelFeeCents, 0) + periodSessions.reduce((sum, row) => sum + row.travelFeeCents, 0)
+  const paidSessionIds = new Set(input.payments.map((row) => row.sessionId).filter((value): value is string => Boolean(value)))
+  const priceNeededCount = periodSessions.filter((row) => row.status === 'completed' && billingByClient.get(row.clientId) === 'per_session' && !paidSessionIds.has(row.id)).length
   return {
     packageSalesCents,
+    sessionSalesCents,
     travelCents,
-    salesCents: packageSalesCents + travelCents,
+    salesCents: packageSalesCents + sessionSalesCents + travelCents,
     collectedCents: periodPayments.reduce((sum, row) => sum + row.paidCents, 0),
     unknownPriceCount: periodPacks.filter((row) => row.priceCents == null).length,
+    priceNeededCount,
     packageCount: periodPacks.length,
     completedSessions: periodSessions.filter((row) => row.status === 'completed').length,
     packages: periodPacks,
     sessions: periodSessions,
     payments: periodPayments,
+    sessionCharges,
   }
+}
+
+export function buildRvltnByClient(input: {
+  clients: RvltnClientInfo[]
+  packages: RvltnPackageRow[]
+  sessions: RvltnSessionRow[]
+  sessionCharges: RvltnPaymentRow[]
+  allSessions: RvltnSessionRow[]
+  allPayments: RvltnPaymentRow[]
+  zone: string
+}): RvltnClientSales[] {
+  const clientById = new Map(input.clients.map((row) => [row.id, row]))
+  const sessionById = new Map(input.allSessions.map((row) => [row.id, row]))
+  const paidSessionIds = new Set(input.allPayments.map((row) => row.sessionId).filter((value): value is string => Boolean(value)))
+  const byClient = new Map<string, RvltnClientSales>()
+
+  const ensure = (clientId: string): RvltnClientSales => {
+    const existing = byClient.get(clientId)
+    if (existing) return existing
+    const client = clientById.get(clientId)
+    const billingMode = client?.billingMode === 'per_session' ? 'per_session' : 'package'
+    const row: RvltnClientSales = {
+      clientId,
+      name: client?.name ?? 'Client',
+      serviceType: serviceTypeOf(client, [], []),
+      billingMode,
+      count: 0,
+      countLabel: billingMode === 'per_session' ? 'sessions' : 'packages',
+      serviceCents: 0,
+      travelCents: 0,
+      salesCents: 0,
+      packages: 0,
+      sessions: 0,
+      priceNeededCount: 0,
+      lines: [],
+    }
+    byClient.set(clientId, row)
+    return row
+  }
+
+  for (const client of input.clients) ensure(client.id)
+
+  for (const pack of input.packages) {
+    const row = ensure(pack.clientId)
+    row.packages += 1
+    row.serviceCents += pack.priceCents ?? 0
+    row.lines.push({
+      id: `pack:${pack.id}`,
+      on: pack.purchasedOn,
+      kind: 'package',
+      label: `${pack.sessionType} package`,
+      amountCents: pack.priceCents,
+    })
+    if (pack.travelFeeCents > 0) {
+      row.travelCents += pack.travelFeeCents
+      row.lines.push({
+        id: `pack-travel:${pack.id}`,
+        on: pack.purchasedOn,
+        kind: 'travel',
+        label: 'Package travel',
+        amountCents: pack.travelFeeCents,
+      })
+    }
+  }
+
+  for (const session of input.sessions) {
+    const row = ensure(session.clientId)
+    if (session.status === 'completed') row.sessions += 1
+    if (session.travelFeeCents > 0) {
+      row.travelCents += session.travelFeeCents
+      row.lines.push({
+        id: `session-travel:${session.id}`,
+        on: sessionDay(session.startsAt, input.zone),
+        kind: 'travel',
+        label: 'Session travel',
+        amountCents: session.travelFeeCents,
+      })
+    }
+    const client = clientById.get(session.clientId)
+    if (session.status === 'completed' && client?.billingMode === 'per_session' && !paidSessionIds.has(session.id)) {
+      row.priceNeededCount += 1
+      row.lines.push({
+        id: `price-needed:${session.id}`,
+        on: sessionDay(session.startsAt, input.zone),
+        kind: 'price_needed',
+        label: 'price needed',
+        amountCents: null,
+      })
+    }
+  }
+
+  for (const charge of input.sessionCharges) {
+    const row = ensure(charge.clientId)
+    const session = charge.sessionId ? sessionById.get(charge.sessionId) : undefined
+    row.serviceCents += sessionChargeCents(charge)
+    row.lines.push({
+      id: `pay:${charge.id}`,
+      on: sessionChargeDay(charge, sessionById, input.zone),
+      kind: 'session',
+      label: session ? `${session.sessionType ?? 'session'} session` : (charge.label || 'Session'),
+      amountCents: sessionChargeCents(charge),
+    })
+  }
+
+  for (const row of byClient.values()) {
+    const client = clientById.get(row.clientId)
+    const packs = input.packages.filter((pack) => pack.clientId === row.clientId)
+    const sessions = input.sessions.filter((session) => session.clientId === row.clientId)
+    row.serviceType = serviceTypeOf(client, packs, sessions)
+    if (row.billingMode === 'per_session') {
+      row.countLabel = 'sessions'
+      row.count = row.sessions
+    } else {
+      row.countLabel = 'packages'
+      row.count = row.packages
+    }
+    row.salesCents = row.serviceCents + row.travelCents
+    row.lines.sort((a, b) => (b.on ?? '').localeCompare(a.on ?? '') || a.label.localeCompare(b.label))
+  }
+
+  return [...byClient.values()].sort((a, b) => {
+    const aZero = a.salesCents === 0
+    const bZero = b.salesCents === 0
+    if (aZero !== bZero) return aZero ? 1 : -1
+    return b.salesCents - a.salesCents || a.name.localeCompare(b.name)
+  })
 }
 
 export async function practiceRevenue(db: Db, tenantId: string, now = new Date(), periodQuery?: string | null) {
@@ -118,7 +337,12 @@ export async function practiceRevenue(db: Db, tenantId: string, now = new Date()
     .sort((a, b) => a.sortOrder - b.sortOrder)[0] ?? null
   const outreach = await outreachBusiness(db, tenantId)
 
-  const names = new Map((await db.select().from(clients).where(eq(clients.tenantId, tenantId))).map((row) => [row.id, row.name]))
+  const clientRows = practice
+    ? (await db.select().from(clients).where(and(eq(clients.tenantId, tenantId), eq(clients.businessId, practice.id)))).map((row) => ({
+      id: row.id, name: row.name, clientType: row.clientType, billingMode: row.billingMode,
+    }))
+    : []
+  const names = new Map(clientRows.map((row) => [row.id, row.name]))
   const packs = practice
     ? await db.select().from(packages).where(and(eq(packages.tenantId, tenantId), eq(packages.businessId, practice.id)))
     : []
@@ -129,9 +353,18 @@ export async function practiceRevenue(db: Db, tenantId: string, now = new Date()
     ? await db.select().from(payments).where(and(eq(payments.tenantId, tenantId), eq(payments.businessId, practice.id)))
     : []
 
-  const sales = summarizeRvltnSales({ period, current, previous, year, zone, packages: packs, sessions, payments: payRows })
+  const sales = summarizeRvltnSales({ period, current, previous, year, zone, packages: packs, sessions, payments: payRows, clients: clientRows })
   const periodPacks = sales.packages
   const periodSessions = sales.sessions
+  const byClient = buildRvltnByClient({
+    clients: clientRows,
+    packages: periodPacks,
+    sessions: periodSessions,
+    sessionCharges: sales.sessionCharges,
+    allSessions: sessions,
+    allPayments: payRows,
+    zone,
+  })
 
   const trendMap = new Map<string, number>()
   for (const row of packs) {
@@ -139,25 +372,19 @@ export async function practiceRevenue(db: Db, tenantId: string, now = new Date()
     if (!/^\d{4}-\d{2}$/.test(month)) continue
     trendMap.set(month, (trendMap.get(month) ?? 0) + (row.priceCents ?? 0) + row.travelFeeCents)
   }
+  const sessionById = new Map(sessions.map((row) => [row.id, row]))
+  const billingByClient = billingMap(clientRows)
+  for (const row of payRows) {
+    if (!isSessionCharge(row, billingByClient, sessionById)) continue
+    const month = (sessionChargeDay(row, sessionById, zone) ?? '').slice(0, 7)
+    if (!/^\d{4}-\d{2}$/.test(month)) continue
+    trendMap.set(month, (trendMap.get(month) ?? 0) + sessionChargeCents(row))
+  }
   for (const row of sessions) {
     if (!row.travelFeeCents || sessionCanceled(row.status)) continue
     const month = sessionDay(row.startsAt, zone).slice(0, 7)
     if (!/^\d{4}-\d{2}$/.test(month)) continue
     trendMap.set(month, (trendMap.get(month) ?? 0) + row.travelFeeCents)
-  }
-
-  const byClient = new Map<string, { clientId: string; name: string; salesCents: number; packages: number }>()
-  for (const row of periodPacks) {
-    const currentRow = byClient.get(row.clientId) ?? { clientId: row.clientId, name: names.get(row.clientId) ?? 'Client', salesCents: 0, packages: 0 }
-    currentRow.salesCents += (row.priceCents ?? 0) + row.travelFeeCents
-    currentRow.packages += 1
-    byClient.set(row.clientId, currentRow)
-  }
-  for (const row of periodSessions) {
-    if (!row.travelFeeCents) continue
-    const currentRow = byClient.get(row.clientId) ?? { clientId: row.clientId, name: names.get(row.clientId) ?? 'Client', salesCents: 0, packages: 0 }
-    currentRow.salesCents += row.travelFeeCents
-    byClient.set(row.clientId, currentRow)
   }
 
   const book = outreach ? await clinicBook(db, tenantId, outreach.id, now) : null
@@ -233,9 +460,11 @@ export async function practiceRevenue(db: Db, tenantId: string, now = new Date()
       name: practice.name,
       salesCents: sales.salesCents,
       packageSalesCents: sales.packageSalesCents,
+      sessionSalesCents: sales.sessionSalesCents,
       travelCents: sales.travelCents,
       collectedCents: sales.collectedCents,
       unknownPriceCount: sales.unknownPriceCount,
+      priceNeededCount: sales.priceNeededCount,
       packageCount: sales.packageCount,
       completedSessions: sales.completedSessions,
       trend: [...trendMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([month, value]) => ({ period: month, value })),
@@ -278,7 +507,7 @@ export async function practiceRevenue(db: Db, tenantId: string, now = new Date()
           kind: 'session' as const,
         })),
       ],
-      byClient: [...byClient.values()].sort((a, b) => b.salesCents - a.salesCents || a.name.localeCompare(b.name)),
+      byClient,
     } : null,
     replete: outreach && book ? {
       name: outreach.name,

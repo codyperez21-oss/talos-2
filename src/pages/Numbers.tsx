@@ -49,16 +49,32 @@ type RevenuePayload = {
     name: string
     salesCents: number
     packageSalesCents: number
+    sessionSalesCents: number
     travelCents: number
     collectedCents: number
     unknownPriceCount: number
+    priceNeededCount: number
     packageCount: number
     completedSessions: number
     trend: { period: string; value: number }[]
     packages: { id: string; clientId: string; client: string; sessionType: string; priceCents: number | null; travelFeeCents: number; purchasedOn: string | null }[]
     payments: { id: string; client: string; label: string; paidCents: number; paidOn: string | null; method: string | null }[]
     travel: { id: string; client: string; travelFeeCents: number; on: string | null; kind: 'package' | 'session' }[]
-    byClient: { clientId: string; name: string; salesCents: number; packages: number }[]
+    byClient: {
+      clientId: string
+      name: string
+      serviceType: string
+      billingMode: string
+      count: number
+      countLabel: 'packages' | 'sessions'
+      serviceCents: number
+      travelCents: number
+      salesCents: number
+      packages: number
+      sessions: number
+      priceNeededCount: number
+      lines: { id: string; on: string | null; kind: 'package' | 'session' | 'travel' | 'price_needed'; label: string; amountCents: number | null }[]
+    }[]
   } | null
   replete: {
     name: string
@@ -85,11 +101,12 @@ const PERIODS: { id: Period; label: string }[] = [
 ]
 
 export function Numbers() {
-  const [period, setPeriod] = useState<Period>('this')
+  const [period, setPeriod] = useState<Period>('ytd')
+  const [openClientId, setOpenClientId] = useState<string | null>(null)
   const [numbers, setNumbers] = useState<NumbersPayload | null>(null)
   const [revenue, setRevenue] = useState<RevenuePayload | null>(null)
   useEffect(() => { api<NumbersPayload>('/api/ui/numbers').then(setNumbers) }, [])
-  useEffect(() => { api<RevenuePayload>(`/api/ui/revenue?period=${period}`).then(setRevenue) }, [period])
+  useEffect(() => { setOpenClientId(null); api<RevenuePayload>(`/api/ui/revenue?period=${period}`).then(setRevenue) }, [period])
   if (!numbers || !revenue) return <section className="page"><p className="kicker">Numbers</p></section>
   const others = numbers.businesses.filter((business) => business.kind !== 'practice' && business.kind !== 'outreach')
   const practiceCard = numbers.businesses.find((business) => business.kind === 'practice')
@@ -113,11 +130,13 @@ export function Numbers() {
         <section className="revenue-section">
           <p className="kicker">Practice</p>
           <h3>{revenue.rvltn.name}</h3>
-          <p className="muted">Sales count priced packages purchased in the period, plus travel fees. RVLTN totals are never mixed with Replete RX.</p>
+          <p className="muted">Sales count package prices and per-session charges in the period. Travel fees stay in their own total. Clients are ranked by total revenue, with $0 clients at the bottom. RVLTN totals are never mixed with Replete RX.</p>
           {revenue.rvltn.unknownPriceCount ? <p className="muted">{revenue.rvltn.unknownPriceCount === 1 ? '1 package in this period has an unknown price and is not included in sales.' : `${revenue.rvltn.unknownPriceCount} packages in this period have an unknown price and are not included in sales.`}</p> : null}
+          {revenue.rvltn.priceNeededCount ? <p className="muted">{revenue.rvltn.priceNeededCount === 1 ? '1 completed session still needs a price.' : `${revenue.rvltn.priceNeededCount} completed sessions still need a price.`}</p> : null}
           <div className="stat-row">
             <Stat label="Sales" value={money(revenue.rvltn.salesCents)} />
             <Stat label="Packages" value={money(revenue.rvltn.packageSalesCents)} />
+            <Stat label="Sessions" value={money(revenue.rvltn.sessionSalesCents)} />
             <Stat label="Travel fees" value={money(revenue.rvltn.travelCents)} />
             <Stat label="Collected" value={money(revenue.rvltn.collectedCents)} />
             <Stat label="Completed sessions" value={String(revenue.rvltn.completedSessions)} />
@@ -131,15 +150,34 @@ export function Numbers() {
               <Area points={revenue.rvltn.trend.map((point) => ({ date: point.period, value: point.value }))} />
             </div>
           ) : null}
-          <div className="table-wrap">
-            <table className="money-table">
-              <thead><tr><th>Client</th><th className="num">Packages</th><th className="num">Sales</th></tr></thead>
+          <h4>Clients by revenue</h4>
+          <p className="muted">Every RVLTN client for {periodLabel}, ranked from most to least total. Total is service plus travel.</p>
+          <div className="table-wrap desktop-table">
+            <table className="money-table client-revenue-table">
+              <thead><tr><th>Rank</th><th>Client</th><th>Type</th><th className="num">Count</th><th className="num">Service</th><th className="num">Travel</th><th className="num">Total</th></tr></thead>
               <tbody>
-                {revenue.rvltn.byClient.length ? revenue.rvltn.byClient.map((row) => (
-                  <tr key={row.clientId}><td><Link to={`/clients/${row.clientId}`}>{row.name}</Link></td><td className="num">{row.packages}</td><td className="num">{money(row.salesCents)}</td></tr>
-                )) : <tr><td colSpan={3} className="muted">No priced packages in this period.</td></tr>}
+                {revenue.rvltn.byClient.length ? revenue.rvltn.byClient.map((row, index) => (
+                  <ClientRevenueRows key={row.clientId} row={row} rank={index + 1} open={openClientId === row.clientId} onToggle={() => setOpenClientId(openClientId === row.clientId ? null : row.clientId)} />
+                )) : <tr><td colSpan={7} className="muted">No RVLTN clients yet.</td></tr>}
               </tbody>
             </table>
+          </div>
+          <div className="client-stack">
+            {revenue.rvltn.byClient.length ? revenue.rvltn.byClient.map((row, index) => (
+              <article className="client-revenue-card" key={row.clientId}>
+                <button type="button" className="client-revenue-hit" onClick={() => setOpenClientId(openClientId === row.clientId ? null : row.clientId)}>
+                  <span className="client-rank">{index + 1}</span>
+                  <span>
+                    <strong>{row.name}</strong>
+                    <p className="muted">{row.serviceType} · {countLabel(row)}</p>
+                  </span>
+                  <span className="num">{money(row.salesCents)}</span>
+                </button>
+                <p className="muted">Service {money(row.serviceCents)} · travel {money(row.travelCents)}</p>
+                {row.priceNeededCount ? <p className="muted">{row.priceNeededCount === 1 ? '1 session needs a price' : `${row.priceNeededCount} sessions need a price`}</p> : null}
+                {openClientId === row.clientId ? <ClientLines lines={row.lines} clientId={row.clientId} /> : null}
+              </article>
+            )) : <p className="muted">No RVLTN clients yet.</p>}
           </div>
           <h4>Package purchases</h4>
           <div className="table-wrap">
@@ -408,4 +446,47 @@ function Delta({ value, prev }: { value: number; prev?: number }) {
 
 function Stat({ label, value }: { label: string; value: string }) {
   return <div className="stat"><span className="metric">{value}</span><p>{label}</p></div>
+}
+
+type ClientRevenueRow = NonNullable<RevenuePayload['rvltn']>['byClient'][number]
+
+function countLabel(row: ClientRevenueRow): string {
+  const noun = row.count === 1 ? row.countLabel.slice(0, -1) : row.countLabel
+  return `${row.count} ${noun}`
+}
+
+function ClientLines({ lines, clientId }: { lines: ClientRevenueRow['lines']; clientId: string }) {
+  if (!lines.length) return <p className="muted">No charges in this period. <Link to={`/clients/${clientId}`}>Open client</Link></p>
+  return (
+    <ul className="client-lines">
+      {lines.map((line) => (
+        <li key={line.id}>
+          <span>{dayLabel(line.on)} · {line.label}</span>
+          <span>{line.kind === 'price_needed' || line.amountCents == null ? 'price needed' : money(line.amountCents)}</span>
+        </li>
+      ))}
+      <li><Link to={`/clients/${clientId}`}>Open client</Link></li>
+    </ul>
+  )
+}
+
+function ClientRevenueRows({ row, rank, open, onToggle }: { row: ClientRevenueRow; rank: number; open: boolean; onToggle: () => void }) {
+  return (
+    <>
+      <tr className="client-revenue-row" onClick={onToggle}>
+        <td>{rank}</td>
+        <td><Link to={`/clients/${row.clientId}`} onClick={(event) => event.stopPropagation()}>{row.name}</Link></td>
+        <td>{row.serviceType}</td>
+        <td className="num">{countLabel(row)}</td>
+        <td className="num">{money(row.serviceCents)}</td>
+        <td className="num">{row.travelCents ? money(row.travelCents) : '—'}</td>
+        <td className="num">{money(row.salesCents)}</td>
+      </tr>
+      {open ? (
+        <tr className="line-row">
+          <td colSpan={7}><ClientLines lines={row.lines} clientId={row.clientId} /></td>
+        </tr>
+      ) : null}
+    </>
+  )
 }
