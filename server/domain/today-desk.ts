@@ -138,6 +138,7 @@ export async function todayDesk(db: Db, tenantId: string, now = new Date()) {
       salesCents: rvltn?.salesCents ?? 0,
       paidCents: rvltn?.collectedCents ?? 0,
       packageSalesCents: rvltn?.packageSalesCents ?? 0,
+      sessionSalesCents: rvltn?.sessionSalesCents ?? 0,
       travelCents: rvltn?.travelCents ?? 0,
       unknownPriceCount: rvltn?.unknownPriceCount ?? 0,
       payments: (rvltn?.payments ?? []).slice(0, 12).map((row) => ({

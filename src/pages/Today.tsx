@@ -33,6 +33,7 @@ type Desk = {
     salesCents: number
     paidCents: number
     packageSalesCents: number
+    sessionSalesCents?: number
     travelCents: number
     unknownPriceCount: number
     completedSessions: number
@@ -233,7 +234,7 @@ export function Today({ name }: { name: string }) {
             <div>
               <p className="kicker">{desk.revenue.practiceName}</p>
               <p>RVLTN sales (this month) {money(desk.revenue.salesCents)}.</p>
-              <p>Packages sold {money(desk.revenue.packageSalesCents)} · travel {money(desk.revenue.travelCents)} · collected {money(desk.revenue.paidCents)} · {desk.revenue.completedSessions} sessions completed this month.</p>
+              <p>Packages sold {money(desk.revenue.packageSalesCents)} · sessions {money(desk.revenue.sessionSalesCents ?? 0)} · travel {money(desk.revenue.travelCents)} · collected {money(desk.revenue.paidCents)} · {desk.revenue.completedSessions} sessions completed this month.</p>
               {desk.revenue.unknownPriceCount ? <p className="muted">{unknownPriceNote(desk.revenue.unknownPriceCount)}</p> : null}
               <h3>Collected</h3>
               {desk.revenue.payments.length ? desk.revenue.payments.map((row) => <p key={row.id}>{row.client} · {row.label} · {money(row.paidCents)}{row.paidOn ? ` · ${row.paidOn}` : ''}</p>) : <p className="muted">No payments collected this month.</p>}
