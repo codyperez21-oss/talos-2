@@ -29,10 +29,15 @@ export async function postChat(db: Db, input: {
   let webhookStatus = 'skipped'
   if (url && secret && !isDemoBuild()) {
     const body = JSON.stringify({ event: 'bot_message.created', id: messageId, to: input.to, created_at: now.toISOString() })
+    const signature = `sha256=${hmacHex(secret, body)}`
     try {
       const response = await (input.fetchImpl ?? fetch)(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Talos-Signature': `sha256=${hmacHex(secret, body)}` },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Talos-Signature': signature,
+          'X-Hub-Signature-256': signature,
+        },
         body,
         signal: AbortSignal.timeout(5000),
       })
